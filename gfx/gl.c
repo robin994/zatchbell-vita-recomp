@@ -379,6 +379,9 @@ enum { BONES_APART = 0 };
 static GLuint pbo;                                                      /* le ossa del pacchetto */
 #endif
 static const HwParams *uni_; static const float (*bone_)[3][4];         /* le matrici in uso: quelle del pacchetto o le intermedie */
+#ifndef __vita__
+static u32 cover_[5][11][3], cover_top; static int cover_from, cover_n;            /* COPERTURA=N: dall'immagine N, una su quattro */ static PkCmd cover_c;
+#endif
 static void draw(const PkCmd *c) {
     Rt *r = &rt[c->d.rt];
     int kind = c->d.tex == TEX_NONE ? 0 : c->d.lut ? 2 : 1, sf = !kind ? SF_PLAIN : kind == 2 ? SF_LUT : c->d.flat ? SF_FLAT : c->d.over ? SF_OVER : c->d.pm ? SF_PM : SF_TEX;
@@ -459,7 +462,14 @@ static void draw(const PkCmd *c) {
     }
     if (UNLIKELY(c->d.probe) && !probe_begin(covered(c->d.sc[0], c->d.sc[2], r->dw, r->w) * covered(c->d.sc[1], c->d.sc[3], r->dh, r->h))) return;
     z_dirty[c->d.rt] |= c->d.zwrite;
+#ifndef __vita__
+    static GLuint cq; const int cover = cover_from && cover_n >= cover_from && cover_n % 4 == 0; if (cover && !cq) glGenQueries(1, &cq);      /* prove: quanti pixel riempie ogni disegno */
+    if (cover && !c->d.probe) glBeginQuery(GL_SAMPLES_PASSED, cq);
+#endif
     glDrawElements(GL_TRIANGLES, (GLsizei)(g_gl_test & 32768 ? c->d.count / 18 * 3 : c->d.count), GL_UNSIGNED_SHORT, (const void *)(uintptr_t)(c->d.first * sizeof(u16)));
+#ifndef __vita__
+    if (cover && !c->d.probe) { GLuint n_; glEndQuery(GL_SAMPLES_PASSED); glGetQueryObjectuiv(cq, GL_QUERY_RESULT, &n_); cover_[c->d.hw][c->d.blend][c->d.atest] += n_; if (n_ > 260000 && c->d.blend > 1) printf("GRANDE %d disegno %d hw%d bl%d tex%x zt%d zw%d nebbia%d flat%d over%d pm%d nearest%d wrap%d k%u indici %u schermi %.2f primo %u sc %d,%d,%d,%d tinta %u,%u,%u,%u\n", cover_n, (int)(c - now->cmd), c->d.hw, c->d.blend, c->d.tex, c->d.ztest, c->d.zwrite, c->d.fog, c->d.flat, c->d.over, c->d.pm, c->d.nearest, c->d.wrap, c->d.bank, c->d.count, n_ / 522240.0, c->d.first, c->d.sc[0], c->d.sc[1], c->d.sc[2], c->d.sc[3], c->d.tint[0], c->d.tint[1], c->d.tint[2], c->d.tint[3]); if (n_ > cover_top) { cover_top = n_; cover_c = *c; } }
+#endif
     if (UNLIKELY(c->d.probe)) glEndQuery(GL_SAMPLES_PASSED);
     if (change) g_gl.us[1] += host_usec() - t0;
     g_gl.draws++;
@@ -603,6 +613,24 @@ static u32 arrange(const Packet *p) {
     return n;
 }
 int g_no_order;
+/* Raggi e aloni dei colpi sfumano a zero ma il gioco continua a disegnarli: fino a dieci schermi di nero sommato in un'immagine. Non cambiano il colore;
+ * cambierebbero l'alfa, quindi si saltano solo se in questa immagine nessuno la rilegge. */
+static int alpha_read_; int g_no_black;
+static void alpha_mode(const Packet *const *p, u32 n) {
+    alpha_read_ = g_no_black || !p[n - 1]->end || (g_gl_test & 1 << 28) != 0;
+    for (u32 j = 0; j < n && !alpha_read_; j++) for (u32 k = 0; k < p[j]->ncmd; k++) {
+        const PkCmd *const c = &p[j]->cmd[k];
+        if (c->op == OP_DRAW && (c->d.probe || c->d.blend == BL_ADD_DST || c->d.blend == BL_MIX_DST || c->d.blend == BL_DATE_A || c->d.blend == BL_DATE_B || (c->d.tex != TEX_NONE && c->d.tex & TEX_RT))) { alpha_read_ = 1; break; }
+    }
+}
+static int all_black(const Packet *p, const PkCmd *c) {
+    if (alpha_read_ || (c->d.blend != BL_ONE && c->d.blend != BL_ADD && c->d.blend != BL_SUB) || c->d.zwrite || c->d.fog || c->d.probe) return 0;
+    if (c->d.hw) return !(c->d.tint[0] | c->d.tint[1] | c->d.tint[2]);
+    if (c->d.count > 3000) return 0;
+    const u16 *const e = p->index + c->d.first;
+    for (u32 k = 0; k < c->d.count; k++) { const u8 *const v = p->vert[e[k]].c; if (v[0] | v[1] | v[2]) return 0; }
+    return 1;
+}
 /* Il gioco chiude ogni immagine con un velo a schermo intero, per le dissolvenze: quasi sempre è del tutto trasparente. */
 static int no_veil(const Packet *p, u32 k) {
     const PkCmd *const c = &p->cmd[k];
@@ -610,6 +638,14 @@ static int no_veil(const Packet *p, u32 k) {
     for (u32 q = 0; q < 6; q++) if (p->vert[p->index[c->d.first + q]].c[3]) return 0;
     return 1;
 }
+#ifndef __vita__
+static void cover_out(void) {
+    u32 all = 0; char b[800]; int k = 0;
+    for (int h = 0; h < 5; h++) for (int l = 0; l < 11; l++) for (int a = 0; a < 3; a++) if (cover_[h][l][a]) { all += cover_[h][l][a]; if (cover_[h][l][a] > 5000 && k < 700) k += snprintf(b + k, sizeof b - (size_t)k, " | h%d b%d a%d %.2f", h, l, a, cover_[h][l][a] / 522240.0); }
+    b[k] = 0; printf("COPERTURA %d schermi %.2f%s | grande h%d b%d a%d tex%x %.2f\n", cover_n, all / 522240.0, b, cover_c.d.hw, cover_c.d.blend, cover_c.d.atest, cover_c.d.tex, cover_top / 522240.0);
+    memset(cover_, 0, sizeof cover_); cover_top = 0;
+}
+#endif
 static void gl_pass(const Packet *p, int again) {
     if (again) { cur.uni = -1; cur.bone = -1; cur.hw = -1; }              /* i buffer sono quelli, le matrici no */
     for (u32 k = 0; k < p->ncmd; k++) {
@@ -622,7 +658,7 @@ static void gl_pass(const Packet *p, int again) {
         const PkCmd *c = &p->cmd[k];
         g_at[1] = k; g_at[2] = c->op;
         switch (c->op) {
-        case OP_DRAW: if (!c->early && !(again && c->d.probe) && !no_veil(p, k)) draw(c); break;
+        case OP_DRAW: if (!c->early && !(again && c->d.probe) && !no_veil(p, k) && !all_black(p, c)) draw(c); break;
         case OP_TEXTURE: break;
         case OP_TARGET: if (!c->early && !again) make_target(c); break;
         default: if (benching) break; { u64 t = host_usec(); gl_present(c->f.rt); g_gl.us[0] += host_usec() - t; }
@@ -673,6 +709,9 @@ static void gl_scene(const Packet *const *p, u32 n, const SmoothPose *o, int fir
         if (first || n > 1) gl_load(p[k], first);
         uni_ = o ? o->uni + base[k].uni : p[k]->uni; bone_ = o ? o->bone + base[k].bone : (const float (*)[3][4])p[k]->bone;
         gl_pass(p[k], !first);
+#ifndef __vita__
+        { static int on; if (!on++ && getenv("COPERTURA")) cover_from = atoi(getenv("COPERTURA")); if (p[k]->end) { if (cover_from && cover_n >= cover_from && cover_n % 4 == 0) cover_out(); cover_n++; } }
+#endif
     }
 }
 /* I pacchetti di una scena: di solito uno. Se l'ultimo non la chiude (sono finiti i posti) si disegna quel che c'è. */
@@ -680,7 +719,7 @@ void gl_run(const Packet *const *p, u32 n) {
     static int whole = 1;                                              /* il primo pacchetto comincia una scena */
     const int end = (int)p[n - 1]->end;
     int first = 1;
-    depth_mode(p, n);
+    depth_mode(p, n); alpha_mode(p, n);
     if (g_smooth && whole && end) {
         SmoothPose o;
         if (g_smooth == 1) { gl_scene(p, n, NULL, 1); first = 0; }       /* prova: due volte la stessa */
@@ -746,7 +785,7 @@ void gl_film(unsigned t) {
 void gl_bench(const Packet *p) {
     static const struct { u32 test; const char *what; } T[] = { { 0, "tutto" }, { 1, "niente" }, { 1 << 16, "in 32x32 pixel" }, { 512, "texture 8x8" }, { 1024, "senza mescolanze" }, { 2048, "senza prove alfa" },
         { 8192, "senza strisce" }, { 16384, "solo strisce" }, { 1 << 17, "senza sagome" }, { 1 << 18, "senza mescolanza+prova" }, { 1 << 19, "senza mescolanza sola" }, { 1024 | 2048, "solo opachi" }, { 1 << 21, "senza oggetti rigidi" },
-        { 1 << 22, "senza personaggi" }, { 1 << 23, "solo bersaglio grande" }, { 1 << 24, "precisione piena" }, { 1 << 25, "ordine del gioco" }, { 1 << 26, "col velo trasparente" }, { 0, "tutto" }, { 1 << 27, "profondità salvata" } };
+        { 1 << 22, "senza personaggi" }, { 1 << 23, "solo bersaglio grande" }, { 1 << 24, "precisione piena" }, { 1 << 25, "ordine del gioco" }, { 1 << 26, "col velo trasparente" }, { 0, "tutto" }, { 1 << 27, "profondità salvata" }, { 1 << 28, "col nero sommato" } };
     { u32 most = 0; for (u32 k = 0, n[RT_SLOTS + POOL] = { 0 }; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW && ++n[p->cmd[k].d.rt] > most) { most = n[p->cmd[k].d.rt]; bench_rt = p->cmd[k].d.rt; } }
     static u8 white[256];
     u32 old = g_gl_test;
