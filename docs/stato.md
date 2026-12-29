@@ -60,8 +60,20 @@
 
 ## Costanti dei disegni (tools/build_vitagl.sh)
 - vitaGL le tiene in un anello solo per tutte le immagini in coda, 2 MB di serie, e ricopia tutto il blocco (3,3 KB con le ossa) a ogni cambiamento. In media sono
-  0,6 MB a immagine, 1,9 quando un colpo va a segno: le nuove coprivano quelle ancora da leggere (terreno nero, erba a rettangoli pieni). Ora 8 MB.
+  0,6 MB a immagine, 1,9 quando un colpo va a segno: le nuove coprivano quelle ancora da leggere (terreno nero, erba a rettangoli pieni). Ora 4 MB, e le ossa non ci passano più: lo shader le legge
+  dal pacchetto (`BUFFER[0]` + `glBindBufferRange`), cambia solo il puntatore.
 - Prova: con 700 KB il guasto compare subito in ogni scena. Sul Mac non si può vedere. Il VPK si ricollega da solo se cambia libvitaGL.a (`LINK_DEPENDS`).
+
+## File di lotti, tessere, riquadri (29 dicembre, sera)
+- File di lotti (`zlot_run`): i lotti fermi stanno uno dietro l'altro in memoria; una scheda per l'intera fila (circa 340 file per 4.700 lotti su 5.150) evita di leggere
+  etichetta e scheda di ognuno. A ogni immagine un lotto su otto rilegge una riga e la sua etichetta: un cambiamento si vede entro 128 immagini, e fa controllare tutto.
+- Tessere 2D (`vif1_tile`, `gif_tiles`): al GS uno stato solo e 80 byte a tessera.
+- GPU (`gfx/gl.c`): mezza precisione nei pixel; opachi, poi ritagliati, poi mescolati (`arrange`); la profondità non si salva se nessuno la rilegge; saltati il velo finale
+  trasparente e gli strati luminosi sfumati a nero (`all_black`: fino a 10 schermi di pixel in un'esplosione).
+- I riquadri con i primi piani ridisegnano lo scenario da un'altra telecamera: con due insieme la geometria raddoppia.
+- Prove sul Mac: `glplay` con `NOFILE`, `NOTESSERE`, `COLNERO`, `NOORDINE` torna alle strade di prima. File, tessere e nero: zero pixel diversi. L'ordine cambia
+  circa 60 pixel in modo visibile su 522.000. `CONTI=1` conta i triangoli per immagine, `COPERTURA=N` i pixel riempiti.
+- Sulla console `--traccia N` scrive i tempi di ogni immagine in `ur0:data/zatch-traccia.bin`; `--banco` sotto 30000 è un vblank. Le foto fermano il gioco circa un secondo: non misurare insieme.
 
 ## Logica nativa (runtime/gmath.c, `hle_di`/`hle_ei` in runtime/kernel.c)
 - DiIntr/EIntr, prodotto, copia, identità, spostamento, normalizzazione, rotazioni e `sqrtf`: stessi risultati bit per bit.
@@ -90,7 +102,9 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
 | tessere veloci (con campioni) | 53,1 | 15,0 | 10,5 | 16,9 | 15,6 |
 | meno righe per lotto, `limite=0` | 54,3 | 12,8 | 11,1 | 17,9 | 14,1 |
 | erba in due tempi | 51,2 | 13,7 | 11,2 | 18,0 | 15,1 |
-- GL comprende 3,5-6,5 ms di attesa della GPU. Il banco (`banco=100000`, scena d'ingresso) dà 30 ms per l'immagine intera, 10 di CPU; senza strisce della GPU 7,7.
+| file di lotti, tessere, GPU alleggerita (vblank 4000-7000) | 56,3 | 9,2 | 9,0 | 15,1 | 11,8 |
+- Ultima riga: 38 secondi su 50 a 58-60 immagini, il peggiore a 30. EE comprende l'attesa della VU, GL quella dello schermo.
+- Nelle altre righe GL comprende 3,5-6,5 ms di attesa della GPU. Il banco (`banco=100000`, scena d'ingresso) dà 30 ms per l'immagine intera, 10 di CPU; senza strisce della GPU 7,7.
 
 ## Testi e voci inglesi, filmati
 - `tools/english.py` prende dalla ISO americana testi, voci e scene (4913 file); 2358 sono identici nel disco giapponese e si leggono da lì.
@@ -101,7 +115,7 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
   MPEG valide, niente nomi di IPU o MPEG nell'eseguibile. Le scene della storia sono immagini, testi e voce (`.vo`): H.264 e SceAvPlayer non servono.
 
 ## Da fare
-- 60 immagini al secondo stabili: vedi l'ultima tabella delle misure; il limite è GL e GPU, poi la VU.
+- 60 immagini al secondo stabili: mancano i momenti con due riquadri insieme (VU 19 ms, EE 21) e le esplosioni più grandi (GPU, 20-30 schermi di pixel).
 - HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
 - Mai provati: salvataggio e caricamento, altre modalità (arcade, minigiochi, galleria), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).
