@@ -35,12 +35,15 @@ static u32 random_keys(void) {
     g_pad_sticks[0] = (dir >> 12 & 7) == 0 ? 0 : (dir >> 12 & 7) == 1 ? 0xff : 0x80;
     return t % 14 < 6 ? act[k & 7] : 0;
 }
-#ifndef __vita__
-/* Prove, AUTO=N[:seme][-FINE]: da N in poi gioca da solo la storia. Schede dei combattenti: 0x3d4d00 + 0x450 * k, posto a +0x18 (2-3 miei, da 4 in su avversari),
- * vita a +0x34. Tiene viva la mia squadra e lascia gli avversari a zero: cadono al primo colpo a segno. Fuori dagli scontri preme O e START. */
+/* Prove, AUTO=N[:seme][-FINE] sul Mac, auto= in prova.txt sulla console: da N a FINE gioca da solo la storia. I quattro puntatori a 0x499720 sono chi combatte,
+ * boss compresi. Tiene viva la mia squadra e lascia gli avversari a zero: cadono al primo colpo a segno. Fuori dagli scontri preme O e START; dopo FINE niente. */
+static s32 from; static u32 till = ~0u;
+void keys_auto(const char *e) {
+    const char *seed = strchr(e, ':'), *u = strrchr(e, '-');
+    from = atoi(e); random_seed = seed ? (u32)atoi(seed + 1) + 1 : 1; random_at = ~0ull; if (u) till = (u32)atoi(u + 1);
+}
 static u32 auto_keys(void) {
-    static s32 from = -1; static u32 till = ~0u, full[8], was; static u64 since;
-    if (from < 0) { const char *e = getenv("AUTO"); from = e ? atoi(e) : 0; if (e) { random_seed = strchr(e, ':') ? (u32)atoi(strchr(e, ':') + 1) + 1 : 1; random_at = ~0ull; const char *u = strrchr(e, '-'); if (u) till = (u32)atoi(u + 1); } }
+    static u32 full[8], was; static u64 since;
     if (!from || g_vblanks < (u64)from) return 0;
     if (g_vblanks > till) { if (till) { random_at = ~0ull; g_pad_sticks[0] = g_pad_sticks[1] = g_pad_sticks[2] = g_pad_sticks[3] = 0x80; } return 0; }
     u32 dead = 0, mine = 0, age = 0; char line[200]; int n = 0;
@@ -61,9 +64,6 @@ static u32 auto_keys(void) {
     if (stuck > 2000 && t >= 90 && t < 96) return stuck / 1000 % 4 == 3 ? 0x80 : stuck / 120 % 3 ? 0 : 0x40;
     return t < 6 ? 0x2000 : t >= 60 && t < 66 && now != 2 ? 8 : 0;
 }
-#else
-static u32 auto_keys(void) { return 0; }
-#endif
 u32 keys_now(void) {
     u32 on = auto_keys();
     on |= random_seed && g_vblanks >= random_at ? random_keys() : 0;

@@ -259,6 +259,7 @@ static void edges_out(void) {
 }
 #endif
 int main(int argc, char **argv) {
+    if (getenv("AUTO")) keys_auto(getenv("AUTO"));
 #ifdef GUEST_EDGES
     atexit(edges_out);
 #endif

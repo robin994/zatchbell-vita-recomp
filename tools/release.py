@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""File della release pubblica (PSVita-Releases) in build/release/VERSIONE: VPK, script per la ISO, relink kit, guida, note.
+"""Pacchetto per i tester in build/release/VERSIONE: VPK, guida, english.py, relink kit, e uno zip con tutto.
 
-    python3 tools/release.py v0.1.0-beta.1
+    python3 tools/release.py v0.1.0-test.1
 
 Prende il VPK e gli oggetti che stanno in build-vita, senza ricompilare; che combacino lo dice relink.py --verify-stock,
-lanciato qui alla fine sul kit già compresso. I testi, gli script per la ISO e le licenze sono in docs/release."""
+lanciato qui alla fine sul kit già compresso. I testi e le licenze sono in docs/release."""
 import hashlib
 import importlib.util
 import io
@@ -25,7 +25,6 @@ SDK = pathlib.Path(os.environ.get("VITASDK", "/usr/local/vitasdk"))
 os.environ["VITASDK"] = str(SDK)
 os.environ["PATH"] = f"{SDK / 'bin'}:{os.environ['PATH']}"
 VGL, BUILD, TEXTS = TOP / "build/vitagl", TOP / "build-vita", TOP / "docs/release"
-HUB = "https://github.com/robin994/PSVita-Releases"
 PRIVATE = re.compile(rb"/Users/(?!runner/)[^\0]*|" + re.escape(pathlib.Path.home().name.encode()))
 
 
@@ -46,7 +45,7 @@ def kit(folder, vpk, fill):
     (folder / "objects").mkdir(parents=True)
     (folder / "libs").mkdir()
     ninja = (BUILD / "build.ninja").read_text().replace("$\n", "")
-    inputs, body = re.search(r"^build cnk: CXX_EXECUTABLE_LINKER\S* ([^|]*)[^\n]*\n((?:  .*\n)+)", ninja, re.M).groups()
+    inputs, body = re.search(r"^build zatch: CXX_EXECUTABLE_LINKER\S* ([^|]*)[^\n]*\n((?:  .*\n)+)", ninja, re.M).groups()
     var = dict(re.findall(r"^  (\w+) = (.*)$", body, re.M))
     link = [*shlex.split(var["FLAGS"]), *(x for x in shlex.split(var["LINK_FLAGS"]) if "-Map=" not in x)]
     for k, x in enumerate(link):                                             # l'ordine delle funzioni sta in un file: va nel kit
@@ -71,8 +70,9 @@ def kit(folder, vpk, fill):
             link.append(f"@lib/{name}")
         else:
             link.append(x)
-    # vitaGL: solo i sorgenti del commit, col suo nome scritto nel Makefile perché qui non c'è .git
-    tar = subprocess.run(["git", "-C", VGL, "archive", "--prefix=vitaGL/", "HEAD"], check=True, capture_output=True).stdout
+    # vitaGL: i sorgenti del commit con la nostra modifica (build_vitagl.sh), col suo nome scritto nel Makefile perché qui non c'è .git
+    tree = subprocess.run(["git", "-C", VGL, "stash", "create"], check=True, capture_output=True, text=True).stdout.strip() or "HEAD"
+    tar = subprocess.run(["git", "-C", VGL, "archive", "--prefix=vitaGL/", tree], check=True, capture_output=True).stdout
     tarfile.open(fileobj=io.BytesIO(tar)).extractall(folder)
     shutil.rmtree(folder / "vitaGL/samples", ignore_errors=True)
     make = folder / "vitaGL/Makefile"
@@ -89,7 +89,7 @@ def kit(folder, vpk, fill):
     relink = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(relink)
-    data["segments"] = relink.segments(BUILD / "cnk.velf")
+    data["segments"] = relink.segments(BUILD / "zatch.velf")
     (folder / "kit.json").write_text(json.dumps(data, indent=1))
 
 
@@ -106,38 +106,34 @@ def main():
     version = sys.argv[1]
     out = TOP / "build/release" / version
     shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    base = f"crash-nitro-kart-{version}"
-    vpk, tools, relink, setup = (out / n for n in (f"{base}.vpk", f"crash-nitro-kart-setup-tools-{version}.zip", f"{base}-relink.zip", "SETUP.md"))
-    subprocess.run([sys.executable, "-I", TOP / "tools/check_vpk.py", BUILD / "cnk.vpk"], check=True)
-    shutil.copyfile(BUILD / "cnk.vpk", vpk)
+    base = f"zatch-bell-mamodo-fury-{version}"
+    pack = out / base
+    pack.mkdir(parents=True)
+    vpk, relink = pack / f"{base}.vpk", pack / f"{base}-relink.zip"
+    subprocess.run([sys.executable, "-I", TOP / "tools/check_vpk.py", BUILD / "zatch.vpk"], check=True)
+    shutil.copyfile(BUILD / "zatch.vpk", vpk)
     commit = subprocess.run(["git", "-C", VGL, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    tag = f"ports/crash-nitro-kart/{version}"
-    fill = {"VERSION": version, "VPK": vpk.name, "TOOLS": tools.name, "KIT": relink.name, "SHA": sha(vpk), "VGL": commit, "VGL7": commit[:7],
-            "REL": f"{HUB}/releases/tag/{tag}", "DL": f"{HUB}/releases/download/{tag}", "HUB": f"{HUB}#game-ports"}
+    fill = {"VERSION": version, "VPK": vpk.name, "KIT": relink.name, "SHA": sha(vpk), "VGL": commit, "VGL7": commit[:7]}
+    (pack / "GUIDE.md").write_text(filled("GUIDE.md", fill), encoding="utf-8")
+    shutil.copy(TOP / "tools/english.py", pack / "english.py")
+    for name in ("COPYING", "COPYING.LESSER"):
+        shutil.copy(TOP / name, pack / name)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
-        t = tmp / tools.stem
-        t.mkdir()
-        for name in ("prepare.py", "movies.py"):
-            shutil.copy(TEXTS / name, t / name)
-        (t / "README.txt").write_text(filled("README.txt", fill), encoding="utf-8", newline="\r\n")
-        zipped(t, tools)
         kit(tmp / relink.stem, vpk, fill)
         zipped(tmp / relink.stem, relink)
+        with zipfile.ZipFile(vpk) as z:
+            z.extractall(tmp / "vpk")
+        shutil.copytree(pack, tmp / "pack")
         for f in tmp.rglob("*"):
-            if f.is_file() and (m := PRIVATE.search(f.read_bytes().replace(b"robin994/PSVita-Releases", b""))):
+            if f.is_file() and (m := PRIVATE.search(f.read_bytes())):
                 sys.exit(f"dato privato in {f.name}: {m[0][:80]}")
-    setup.write_text(filled("SETUP.md", fill), encoding="utf-8")
-    files = [vpk, tools, relink, setup]
-    sums = "\n".join(f"{sha(f)}  {f.name}" for f in files)
-    (out / "SHA256SUMS.txt").write_text(sums + "\n")
-    (out / "notes.md").write_text(filled("NOTES.md", {**fill, "SUMS": sums}), encoding="utf-8")
-    with tempfile.TemporaryDirectory() as tmp:                             # la prova: lo zip così come lo riceve chi lo scarica
-        zipfile.ZipFile(relink).extractall(tmp)
-        subprocess.run([sys.executable, f"{tmp}/{relink.stem}/relink.py", vpk, "--verify-stock", "--output", f"{tmp}/stock.vpk"], check=True, stderr=subprocess.DEVNULL)
-    for f in sorted(out.iterdir()):
-        print(f"{f.stat().st_size:>9}  {f.name}")
+        zipfile.ZipFile(relink).extractall(tmp / "prova")                    # lo zip così come lo riceve chi lo scarica
+        subprocess.run([sys.executable, tmp / "prova" / relink.stem / "relink.py", vpk, "--verify-stock", "--output", tmp / "stock.vpk"], check=True, stderr=subprocess.DEVNULL)
+    (pack / "SHA256SUMS.txt").write_text("".join(f"{sha(f)}  {f.name}\n" for f in sorted(pack.iterdir())))
+    zipped(pack, out / f"{base}.zip")
+    for f in sorted(p for p in out.rglob("*") if p.is_file()):
+        print(f"{f.stat().st_size:>9}  {f.relative_to(out)}")
 
 
 if __name__ == "__main__":

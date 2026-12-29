@@ -114,9 +114,20 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
 - Filmati: non ce ne sono. Gli indici coprono tutto `OUT2.CAR` in entrambi i dischi (7867 e 7893 file) e nessun tipo è un video; niente intestazioni
   MPEG valide, niente nomi di IPU o MPEG nell'eseguibile. Le scene della storia sono immagini, testi e voce (`.vo`): H.264 e SceAvPlayer non servono.
 
+## Storia dall'inizio alla fine
+- 40 livelli. Le difficoltà finiscono in punti diversi: Easy al 18, Normal al 36, Hard al 40 (difficoltà a 0x49977c: 1, 0, 2). Tutte e tre arrivano a scena finale,
+  salvataggio e titolo; per Normal visti in foto anche titoli di coda, «Congratulations» e sblocchi. Il 40 fuori da Hard torna al menu senza titoli di coda.
+- Prove fatte livello per livello col giocatore automatico (avversari lasciati a zero di vita), non una partita unica giocata a mano. 13, 15, 16, 20, 23 e 26 passano
+  al successivo col comando di vittoria lasciato nel gioco (byte 0x2771c8 = 1 e SU+L1+R1+L2+R2+TRIANGOLO); il 16 e il 20 anche giocando.
+  15 e 26 («Toss Kido far away!») a caso scadono sempre: la loro condizione non è stata raggiunta giocando.
+- Salvataggio: BISLPS-25440save00, 656 byte; livello a 0x1c, stato dei livelli da 0x30, CRC-32/BZIP2 a 0x28c.
+- Giocatore automatico: `AUTO=N:seme-FINE` sul Mac, `run --auto N:seme-FINE --salva 1` sulla console (salvataggi in ur0:data/zatch-prova-save, mai quelli veri).
+- Non sono difetti: la lastra gialla e grigia con cerchio rosso e fulmine è lo scudo Rashield (nodo `Plane01_NF_SS`), uguale nel disegnatore software.
+- Piccolo difetto noto: nella domanda della memory card la barretta di «Yes» copre solo «Ye».
+
 ## Da fare
 - 60 immagini al secondo stabili: mancano i momenti con due riquadri insieme (VU 19 ms, EE 21) e le esplosioni più grandi (GPU, 20-30 schermi di pixel).
 - HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
-- Mai provati: salvataggio e caricamento, altre modalità (arcade, minigiochi, galleria), audio su Vita3K, gruppi SE inglesi oltre la SPU.
+- Mai provate: altre modalità (arcade, minigiochi, galleria), voce «????» del menu Story (chiusa anche dopo aver finito Hard: condizione non trovata), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).
 - vu_native.c, vu0_native.c, lots.c, models.c sono ancora quelli di CNK e qui non scattano; tools/release.py è da adattare.

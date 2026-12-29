@@ -189,6 +189,7 @@ int soft_dump(const char *file, u64 fb, u64 disp) {
 }
 /* Texture di un lotto, com'è vista dal campionatore: per i controlli a occhio. */
 void soft_texture(const GsState *s0, const char *file) {
+    gs_clut_settle();
     GsState s = *s0;
     int w = 1 << (s.tex0 >> 26 & 15), h = 1 << (s.tex0 >> 30 & 15);
     FILE *f = fopen(file, "wb");

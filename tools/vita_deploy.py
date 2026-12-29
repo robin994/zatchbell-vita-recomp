@@ -4,7 +4,7 @@ Tocca solo ux0:data/zatch e il titolo GASHV0001 (nelle prove il gioco scrive anc
 
     python3 -I tools/vita_deploy.py --host IP check
     python3 -I tools/vita_deploy.py --host IP iso FILE [--nome inglese]          # riprende se si interrompe
-    python3 -I tools/vita_deploy.py --host IP install            # il VPK la prima volta, poi solo eboot.bin
+    python3 -I tools/vita_deploy.py --host IP install            # il VPK la prima volta (o con --intero), poi solo eboot.bin
     python3 -I tools/vita_deploy.py --host IP run [--secondi 60] [--tasti 700+60:X] [--vblank N] [--foto 300]
     python3 -I tools/vita_deploy.py --host IP log
 """
@@ -157,8 +157,9 @@ ap.add_argument("--host", required=True, type=lambda s: s if ipaddress.IPv4Addre
 ap.add_argument("azione", choices=["check", "iso", "install", "run", "log", "filmati"])
 ap.add_argument("file", nargs="?")
 ap.add_argument("--nome", choices=["gioco", "usa", "inglese"], default="gioco")
+ap.add_argument("--intero", action="store_true", help="install: tutto il VPK, anche icona e LiveArea")
 ap.add_argument("--secondi", type=int, default=60)
-for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file"):
+for o in ("tasti", "auto", "salva", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file"):
     ap.add_argument("--" + o)
 a = ap.parse_args()
 f = connect(a.host)
@@ -183,6 +184,7 @@ elif a.azione == "install":
     if installed:
         print("quit:", command(a.host, "quit " + TITLE))
         time.sleep(2)
+    if installed and not a.intero:
         with zipfile.ZipFile(VPK) as z:
             replace(f, z.read("eboot.bin"), f"ux0:app/{TITLE}/eboot.bin")
     else:
@@ -207,7 +209,7 @@ elif a.azione == "run":
     print("quit:", command(a.host, "quit " + TITLE))
     time.sleep(2)
     old = names(f, DATA)
-    script = "".join(f"{o}={getattr(a, o)}\n" for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file") if getattr(a, o))
+    script = "".join(f"{o}={getattr(a, o)}\n" for o in ("tasti", "auto", "salva", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file") if getattr(a, o))
     if script:
         put(f, script.encode(), DATA + "/prova.txt")
     elif "prova.txt" in old:

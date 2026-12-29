@@ -522,6 +522,7 @@ static void read_script(const char *path) {
         rt_log("prova: %s = %s", line[k], v);
         if (!strcmp(line[k], "avviso")) g_notice_shot = "ur0:data/zatch-avviso.raw";      /* mostra l'avviso d'avvio, lo fotografa e va avanti */
         else if (!strcmp(line[k], "tasti")) { keys_parse(v); scripted = 1; }
+        else if (!strcmp(line[k], "auto")) { keys_auto(v); scripted = 1; }
         else if (!strcmp(line[k], "lotti")) { int j = atoi(v); g_no_lots = !j; g_no_banks = j == 1; g_no_quick = j == 2; }      /* modelli fermi: 0 tutto in copia, 1 letti sul posto, 2 anche i vertici già convertiti, 3 (predefinito) anche la strada breve */
         else if (!strcmp(line[k], "arm")) { scePowerSetArmClockFrequency(atoi(v)); rt_log("ARM %d MHz", scePowerGetArmClockFrequency()); }      /* a frequenza più bassa: chi rallenta in proporzione calcola, chi no aspetta la memoria */
         else if (!strcmp(line[k], "ritmo")) g_pace = atoi(v);              /* immagini a passo: 0 fisse, 1 come i vblank del passo prima, 2 di questo */

@@ -5,7 +5,7 @@
   </livearea-background>
   <frame id="frame1" multi="o" autoflip="1" rev="1">
     <liveitem default="on">
-      <image align="center" valign="center" origin="frame" width="259" height="133" x="8" y="42">frame1.png</image>
+      <image align="center" valign="center" origin="frame" width="251" height="133" x="3" y="-52">frame1.png</image>
       <target>psla:eboot</target>
     </liveitem>
   </frame>

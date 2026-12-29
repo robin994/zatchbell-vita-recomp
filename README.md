@@ -22,3 +22,8 @@ Niente materiale del gioco da pubblicare: ELF, ISO e C generato restano in `orig
     python3 -I tools/vita3k_run.py NOME --iso JP.iso --usa zatch-english.dat --shacccg libshacccg.suprx --tasti ... --foto ...
 
 Vedi [docs/stato.md](docs/stato.md).
+
+## Licenza
+
+Il codice di questa repo è distribuito con la GNU Lesser General Public License, versione 3 ([COPYING.LESSER](COPYING.LESSER), che completa la GPL 3 in [COPYING](COPYING)).
+Non riguarda il gioco: programma, dati, testi, voci, immagini, marchi e il C generato dall'eseguibile restano dei rispettivi titolari e non sono inclusi.
