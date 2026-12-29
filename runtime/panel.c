@@ -13,10 +13,25 @@ _Atomic u32 g_panel_ver;                                                  /* 0 c
 static int row, open_, dirty_;
 const u8 *panel_image(u32 ver) { return image[ver & 1]; }
 
-static const u8 *glyph(u32 code) {
-    const u32 list = mem_r32(FONT), base = list ? mem_r32(list) : 0;
-    if (base) for (u32 a = RANGES; (s32)mem_r32(a) > 0; a += 12) if (code >= mem_r32(a) && code <= mem_r32(a + 4)) return mem_ptr(base + (mem_r32(a + 8) + code - mem_r32(a)) * GLYPH, GLYPH);
+/* In combattimento il gioco riusa la memoria del carattere, e il puntatore può restare a indicare altro: i pochi segni del pannello si copiano
+ * la prima volta che sono in memoria tutti interi (l'impronta di undici segni lo dice), poi quella memoria non si legge più. */
+enum { SIGNS = 64 };
+static struct { u32 code; u8 d[GLYPH]; } sign[SIGNS];
+static int nsign, known;
+static const u8 *in_game(u32 code) {
+    const u32 list = mem_r32(FONT), base = list && list < 0x2000000 - 4 ? mem_r32(list) : 0;
+    if (base) for (u32 a = RANGES; (s32)mem_r32(a) > 0; a += 12) if (code >= mem_r32(a) && code <= mem_r32(a + 4)) {
+        const u32 at = base + (mem_r32(a + 8) + code - mem_r32(a)) * GLYPH;
+        return base < 0x2000000 && at <= 0x2000000 - GLYPH ? mem_ptr(at, GLYPH) : NULL;
+    }
     return NULL;
+}
+static const u8 *glyph(u32 code) {
+    for (int k = 0; k < nsign; k++) if (sign[k].code == code) return sign[k].d;
+    const u8 *const g = known || nsign == SIGNS ? NULL : in_game(code);
+    if (!g) return NULL;
+    sign[nsign].code = code; memcpy(sign[nsign].d, g, GLYPH);
+    return sign[nsign++].d;
 }
 static void dot(u8 *o, int x, int y, u32 rgb, u32 a) {
     if (x < 0 || y < 0 || x >= PANEL_W || y >= PANEL_H) return;
@@ -40,9 +55,7 @@ static int text(u8 *o, int x, int y, const char *t, u32 rgb) {
     }
     return x;
 }
-static void draw_(void) {
-    const u32 ver = atomic_load(&g_panel_ver), next = ver ? ver + 1 : 2;
-    u8 *const o = image[next & 1];
+static void paint(u8 *o) {
     memset(o, 0, sizeof image[0]);
     box(o, 0, 0, PANEL_W, PANEL_H, 0xe8b020, 255); box(o, 3, 3, PANEL_W - 3, PANEL_H - 3, 0x101a38, 255); box(o, 3, 3, PANEL_W - 3, 44, 0x8c1c1c, 255);
     text(o, 24, 12, "\x82\x64\x82\x77\x82\x73\x82\x71\x82\x60", 0xffffff);
@@ -58,10 +71,27 @@ static void draw_(void) {
         }
     }
     text(o, 24, 162, g_lang_ready ? "\x82\x60\x82\x90\x82\x90\x82\x8c\x82\x89\x82\x85\x82\x93\x81\x40\x82\x86\x82\x92\x82\x8f\x82\x8d\x81\x40\x82\x94\x82\x88\x82\x85\x81\x40\x82\x8e\x82\x85\x82\x98\x82\x94\x81\x40\x82\x8c\x82\x8f\x82\x81\x82\x84\x82\x89\x82\x8e\x82\x87" : "\x82\x9a\x82\x81\x82\x94\x82\x83\x82\x88\x81\x7c\x82\x85\x82\x8e\x82\x87\x82\x8c\x82\x89\x82\x93\x82\x88\x81\x44\x82\x84\x82\x81\x82\x94\x81\x40\x82\x8e\x82\x8f\x82\x94\x81\x40\x82\x86\x82\x8f\x82\x95\x82\x8e\x82\x84", 0xb8c4e0); text(o, 24, 192, "\x82\x6e\x81\x46\x82\x62\x82\x88\x82\x81\x82\x8e\x82\x87\x82\x85\x81\x40\x81\x40\x81\x40\x82\x77\x81\x46\x82\x62\x82\x8c\x82\x8f\x82\x93\x82\x85", 0xffe060);
+}
+static void draw_(void) {
+    const u32 ver = atomic_load(&g_panel_ver), next = ver ? ver + 1 : 2;
+    u8 *const o = image[next & 1];
+    paint(o);
     atomic_store(&g_panel_ver, next);
 #ifndef __vita__
     if (getenv("PANNELLO")) { FILE *f = fopen(getenv("PANNELLO"), "wb"); fprintf(f, "P6\n%d %d\n255\n", PANEL_W, PANEL_H); for (u32 k = 0; k < PANEL_W * PANEL_H; k++) fwrite(o + k * 4, 1, 3, f); fclose(f); }
 #endif
+}
+static void learn(void) {
+    static const u16 test[] = { 0x8264, 0x8277, 0x8273, 0x8285, 0x8298, 0x8294, 0x93fa, 0x967b, 0x8cea, 0x8365, 0x81a8 };
+    u64 h = 14695981039346656037ull;
+    for (u32 k = 0; k < sizeof test / sizeof *test; k++) {
+        const u8 *const g = in_game(test[k]);
+        if (!g) return;
+        for (int i = 0; i < GLYPH; i++) h = (h ^ g[i]) * 1099511628211ull;
+    }
+    if (h != 0x4377a283c9f16a3cull) return;
+    paint(image[0]); known = 1;                                          /* disegnarlo una volta li copia tutti */
+    rt_log("pannello: %d segni copiati", nsign);
 }
 /* Un vblank di tasti (bit a zero = premuto). 1 se la scelta è cambiata. */
 int panel_pad(u32 *buttons, u8 *sticks) {
@@ -70,6 +100,7 @@ int panel_pad(u32 *buttons, u8 *sticks) {
     const u32 now = *buttons, fell = before & ~now;
     int changed = 0;
     before = now;
+    if (!known) { learn(); return 0; }
     if (!open_) {
         if (hold) { if ((now & 0xffff) == 0xffff) hold = 0; else *buttons = 0xffff; return 0; }      /* chiuso adesso: i tasti ancora premuti non passano */
         if (now & (SELECT | START) || !(fell & (SELECT | START))) return 0;
