@@ -149,7 +149,7 @@ static HostEvent *pk_full, *pk_free;
  * che serve al gioco. Un posto si riusa quando la GPU ha finito, tre immagini dopo. */
 enum { HV_SLOTS = 10, HV_FREE = -2, HV_BUSY = -1 };
 static HwVertex *hv_mem[HV_SLOTS];
-static u16 *index_mem[HV_SLOTS]; static PkVertex *gv_mem[HV_SLOTS];       /* stessa vita: niente copie né allocazioni di vitaGL a ogni immagine */
+static u16 *index_mem[HV_SLOTS]; static float (*bone_mem[HV_SLOTS])[3][4]; static PkVertex *gv_mem[HV_SLOTS];       /* stessa vita: niente copie né allocazioni di vitaGL a ogni immagine */
 static _Atomic u32 hv_used[HV_SLOTS];
 static u32 hv_at;
 static int hv_direct;
@@ -168,7 +168,7 @@ Packet *packet_next(void) {
         if (best == ~0u) best = hv_at;
         hv_at = (best + 1) % HV_SLOTS;
         atomic_store(&hv_used[best], HV_BUSY);
-        packets[k % NPACKET].hv = hv_mem[best]; packets[k % NPACKET].index = index_mem[best]; packets[k % NPACKET].gv = gv_mem[best]; packets[k % NPACKET].hv_slot = best;
+        packets[k % NPACKET].hv = hv_mem[best]; packets[k % NPACKET].index = index_mem[best]; packets[k % NPACKET].gv = gv_mem[best]; packets[k % NPACKET].bone = bone_mem[best]; packets[k % NPACKET].hv_slot = best;
     }
     return &packets[k % NPACKET];
 }
@@ -441,7 +441,7 @@ static void gl_thread(void *u) {
     host_gl_open();
     gl_init();
     hv_direct = !(g_gl_test & 128);
-    for (u32 k = 0; k < HV_SLOTS; k++) { hv_mem[k] = gl_alloc(sizeof(HwVertex) * PK_HW); index_mem[k] = gl_alloc(sizeof(u16) * PK_INDEX); gv_mem[k] = gl_alloc(sizeof(PkVertex) * PK_GV); hv_used[k] = HV_FREE; hv_direct &= hv_mem[k] && index_mem[k] && gv_mem[k]; }
+    for (u32 k = 0; k < HV_SLOTS; k++) { hv_mem[k] = gl_alloc(sizeof(HwVertex) * PK_HW); index_mem[k] = gl_alloc(sizeof(u16) * PK_INDEX); gv_mem[k] = gl_alloc(sizeof(PkVertex) * PK_GV); bone_mem[k] = gl_alloc(48 * PK_BONES); hv_used[k] = HV_FREE; hv_direct &= hv_mem[k] && index_mem[k] && gv_mem[k] && bone_mem[k]; }
     lots_init(gl_alloc_still);
     host_event_set(gl_ready);
     for (;;) {

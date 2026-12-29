@@ -36,14 +36,15 @@ static const char vs_src[] =
 /* Strisce trasformate qui: gli stessi conti e gli stessi arrotondamenti dei microprogrammi (sedicesimi di pixel, z intera). */
 /* Indice delle ossa: floor prima di (int). Sulla console (int) arrotonda al più vicino, a metà verso il pari: (int)(1.5) dà 2 e le ossa dispari leggono quella dopo. Il Mac tronca. */
 static const char hw_src[] =
-"void main(float3 p, float2 t, float4 c,\n#ifdef SKIN\n  float4 w, uniform float3x4 b[64],\n#endif\n  uniform float4 s, uniform float4 k, uniform float4 m, uniform float4 q4, uniform float4 u[14], float4 out pos : POSITION, float2 out uv : TEXCOORD0, float4 out vc : TEXCOORD1\n"
+"#ifdef SKIN\nuniform Bones {\n  float3x4 b[64];\n} bones : BUFFER[0];\n#endif\n"
+"void main(float3 p, float2 t, float4 c,\n#ifdef SKIN\n  float4 w,\n#endif\n  uniform float4 s, uniform float4 k, uniform float4 m, uniform float4 q4, uniform float4 u[14], float4 out pos : POSITION, float2 out uv : TEXCOORD0, float4 out vc : TEXCOORD1\n"
 "#ifdef FOG\n  , float out fg : TEXCOORD2\n#endif\n"
 ") {\n"
 "#ifdef SKIN\n"
 "  int i = (int)floor(w.x + 0.5), j = (int)floor(w.y + 0.5);\n"
 "  float4 v = float4(p, 1.0);\n  float e = (w.z * 256.0 + w.w) / 65535.0;\n"
-"  p = lerp(mul(b[j], v), mul(b[i], v), e);\n"
-"#if defined(LIT) || defined(LINE)\n  float3 n = (c.xyz * 255.0 - 128.0) / 127.0;\n  n = lerp(mul((float3x3)b[j], n), mul((float3x3)b[i], n), e);\n#endif\n#endif\n"
+"  p = lerp(mul(bones.b[j], v), mul(bones.b[i], v), e);\n"
+"#if defined(LIT) || defined(LINE)\n  float3 n = (c.xyz * 255.0 - 128.0) / 127.0;\n  n = lerp(mul((float3x3)bones.b[j], n), mul((float3x3)bones.b[i], n), e);\n#endif\n#endif\n"
 "#ifdef LINE\n  p += n * u[6].x;\n#endif\n"
 "  float4 h = p.x * u[0] + p.y * u[1] + p.z * u[2] + u[3];\n"
 "  float3 q = floor(h.xyz * float3(16.0, 16.0, 1.0) / h.w);\n"
@@ -359,6 +360,12 @@ static int probe_begin(u32 area) {
     glBeginQuery(GL_SAMPLES_PASSED, probes[probe_in++ % PROBES].q);
     return 1;
 }
+#ifdef __vita__
+enum { BONES_APART = 1 };
+#else
+enum { BONES_APART = 0 };
+#endif
+static GLuint pbo;                                                      /* le ossa del pacchetto */
 static const HwParams *uni_; static const float (*bone_)[3][4];         /* le matrici in uso: quelle del pacchetto o le intermedie */
 static void draw(const PkCmd *c) {
     Rt *r = &rt[c->d.rt];
@@ -371,7 +378,7 @@ static void draw(const PkCmd *c) {
     u64 t0 = change ? host_usec() : 0;
     set_target(c->d.rt);
     if (c->d.lut) { depth_texture(r); g_gl.us[2] += host_usec() - t0; t0 = host_usec(); }
-    if (cur.prog != n) { glUseProgram(g->id); cur.prog = n; cur.uni = -1; cur.bone = -1; cur.sx = -1; cur.aref = -1; cur.k = -1; cur.tu = 1e9f; cur.fogcol = -1; }
+    if (cur.prog != n) { glUseProgram(g->id); cur.prog = n; cur.uni = -1; if (!BONES_APART) cur.bone = -1; cur.sx = -1; cur.aref = -1; cur.k = -1; cur.tu = 1e9f; cur.fogcol = -1; }
     if (fog) { const u8 *q = c->d.fogcol; int v = q[0] | q[1] << 8 | q[2] << 16; if (cur.fogcol != v) { glUniform3f(g->fc, (float)q[0] / 255, (float)q[1] / 255, (float)q[2] / 255); cur.fogcol = v; } }
     float sx = 2.0f / (float)r->w, sy = 2.0f / (float)r->h, k = kind ? 1.9921875f : 1.0f;
     if (cur.sx != sx || cur.sy != sy || cur.su != c->d.su || cur.sv != c->d.sv) { glUniform4f(g->s, sx, sy, c->d.su, c->d.sv); cur.sx = sx; cur.sy = sy; cur.su = c->d.su; cur.sv = c->d.sv; }
@@ -379,7 +386,11 @@ static void draw(const PkCmd *c) {
     if (cur.hw != from) { cur.hw = from; layout(from); }
     if (cur.cull != c->d.cull) { cur.cull = c->d.cull; if (!cur.cull) glDisable(GL_CULL_FACE); else { glEnable(GL_CULL_FACE); glCullFace(cur.cull == 1 ? GL_FRONT : GL_BACK); } }
     if (c->d.hw && cur.uni != c->d.uni) { glUniform4fv(g->u, 14, uni_[c->d.uni].u[0]); cur.uni = c->d.uni; }
+#ifdef __vita__                                                            /* le ossa stanno già dove la GPU le legge: cambia solo il puntatore. Fra le costanti, ogni altra che cambia le farebbe ricopiare tutte (3 KB) */
+    if (boned(c->d.hw) && cur.bone != c->d.bone) { glBindBufferRange(GL_UNIFORM_BUFFER, 0, pbo, c->d.bone * 48, 64 * 48); cur.bone = c->d.bone; }
+#else
     if (boned(c->d.hw) && (cur.bone != c->d.bone || cur.nbone < c->d.nbone)) { glUniform4fv(g->b, c->d.nbone * 3, bone_[c->d.bone][0]); cur.bone = c->d.bone; cur.nbone = c->d.nbone; }
+#endif
     if (cur.k != k || cur.ou != c->d.ou || cur.ov != c->d.ov) { glUniform4f(g->k, k, 0, c->d.ou, c->d.ov); cur.k = k; cur.ou = c->d.ou; cur.ov = c->d.ov; }
     if (c->d.hw && (cur.tu != c->d.tu || cur.tv != c->d.tv || memcmp(cur.tint, c->d.tint, 4))) {
         const u8 *q = c->d.tint;
@@ -514,6 +525,11 @@ static void gl_load(const Packet *p, int textures) {
     glBindBuffer(GL_ARRAY_BUFFER, vbo[vbo_at]); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo[vbo_at]);
     slot_ = vbo_at;
     vbo_at = (vbo_at + 1) % 3;
+#ifdef __vita__
+    if (!pbo) glGenBuffers(1, &pbo);
+    if (!p->gv) rt_fatal(NULL, "ossa fuori dalla memoria della GPU");
+    glBindBuffer(GL_UNIFORM_BUFFER, pbo); vglBufferData(GL_UNIFORM_BUFFER, p->bone);
+#endif
     cur.uni = -1; cur.bone = -1; cur.hw = -1;
     g_at[0]++; g_at[1] = 0; g_at[2] = 100; g_at[3] = p->ncmd; g_at[6] = p->nvert; g_at[7] = p->nindex;
     loose_ = vbo[slot_];
