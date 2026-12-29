@@ -35,25 +35,29 @@ static const char vs_src[] =
 /* Strisce trasformate qui: gli stessi conti e gli stessi arrotondamenti dei microprogrammi (sedicesimi di pixel, z intera). */
 /* Indice delle ossa: floor prima di (int). Sulla console (int) arrotonda al più vicino, a metà verso il pari: (int)(1.5) dà 2 e le ossa dispari leggono quella dopo. Il Mac tronca. */
 static const char hw_src[] =
-"void main(float3 p, float2 t, float4 c,\n#ifdef SKIN\n  float4 w, uniform float3x4 b[40],\n#endif\n  uniform float4 s, uniform float4 k, uniform float4 m, uniform float4 q4, uniform float4 u[12], float4 out pos : POSITION, float2 out uv : TEXCOORD0, float4 out vc : TEXCOORD1\n"
+"void main(float3 p, float2 t, float4 c,\n#ifdef SKIN\n  float4 w, uniform float3x4 b[64],\n#endif\n  uniform float4 s, uniform float4 k, uniform float4 m, uniform float4 q4, uniform float4 u[14], float4 out pos : POSITION, float2 out uv : TEXCOORD0, float4 out vc : TEXCOORD1\n"
 "#ifdef FOG\n  , float out fg : TEXCOORD2\n#endif\n"
 ") {\n"
 "#ifdef SKIN\n"
 "  int i = (int)floor(w.x + 0.5), j = (int)floor(w.y + 0.5);\n"
-"  float4 v = float4(p, 1.0);\n"
-"  p = lerp(mul(b[j], v), mul(b[i], v), (w.z * 256.0 + w.w) / 65535.0);\n#endif\n"
+"  float4 v = float4(p, 1.0);\n  float e = (w.z * 256.0 + w.w) / 65535.0;\n"
+"  p = lerp(mul(b[j], v), mul(b[i], v), e);\n"
+"#if defined(LIT) || defined(LINE)\n  float3 n = (c.xyz * 255.0 - 128.0) / 127.0;\n  n = lerp(mul((float3x3)b[j], n), mul((float3x3)b[i], n), e);\n#endif\n#endif\n"
+"#ifdef LINE\n  p += n * u[6].x;\n#endif\n"
 "  float4 h = p.x * u[0] + p.y * u[1] + p.z * u[2] + u[3];\n"
 "  float3 q = floor(h.xyz * float3(16.0, 16.0, 1.0) / h.w);\n"
+"  if (h.w > 0.0 && q.z < 98288.0) q.z = min(q.z, 65535.0);\n"          /* il GS schiaccia la profondità vicino all'occhio; oltre, il programma del gioco scarta il triangolo */
 "  pos = float4(((q.xy - float2(u[8].w, u[9].w)) * 0.0625 * s.xy - 1.0) * h.w, q.z * 1.52587890625e-5 * h.w, h.w);\n"
+"#ifndef LINE\n  t += u[6].yz;\n#endif\n"
 "  uv = t * s.zw + t.yx * m.xy + k.zw;\n"
 "#ifdef LIT\n"
-"  float3 n = c.xyz * 255.0 - 128.0;\n"
-"#ifdef SKIN\n  n = mul((float3x3)b[i], n);\n#endif\n"
-"  float4 l = max(n.x * u[5] + n.y * u[6] + n.z * u[7], 0.0);\n"
-"  float3 o = floor(clamp(l.x * u[8].xyz + l.y * u[9].xyz + l.z * u[10].xyz + l.w * u[11].xyz + u[4].xyz, 0.0, 255.0)) / 255.0;\n"
-"  float a = u[4].w;\n#else\n  float3 o = c.xyz;\n  float a = c.w * 255.0;\n#endif\n"
+"  float3 l = n.x * u[7].xyz + n.y * u[12].xyz + n.z * u[13].xyz;\n"
+"  float3 o = floor(clamp((clamp(l.x * u[8].xyz + l.y * u[9].xyz + l.z * u[10].xyz, 0.0, 128.0) + u[11].xyz) * 128.0, 0.0, 128.0)) / 255.0;\n"
+"  float a = 128.0;\n#else\n"
+"#ifdef LINE\n  float3 o = float3(0.0, 0.0, 0.0);\n#else\n  float3 o = floor(min(c.xyz * 255.0 * u[5].xyz + 0.01, 255.0)) / 255.0;\n#endif\n"
+"  float a = floor(min(c.w * 255.0 * u[5].w + 0.01, 255.0));\n#endif\n"
 "  vc = float4(o * q4.xyz, a * q4.w);\n"
-"#ifdef FOG\n  fg = floor(clamp(h.w * u[4].x + u[4].y, 0.0, 255.0)) / 255.0;\n#endif\n"
+"#ifdef FOG\n  fg = floor(max(min((h.w * u[6].w + u[4].z) * u[4].x + 255.0, 255.0), u[4].y)) / 255.0;\n#endif\n"
 "}\n";
 static const char fs_src[] =
 "float4 main(float2 uv : TEXCOORD0, float4 vc : TEXCOORD1\n"
@@ -78,25 +82,30 @@ static const char vs_src[] =
 "#ifdef FOG\n  fg = t.z;\n#endif\n"
 "  vc = c * vec4(k.xxx, 1.9921875);\n}\n";
 static const char hw_src[] =
-"#version 120\nattribute vec3 p; attribute vec2 t; attribute vec4 c; uniform vec4 s; uniform vec4 k; uniform vec4 m; uniform vec4 q4; uniform vec4 u[12]; varying vec2 uv; varying vec4 vc; varying float fg;\n"
-"#ifdef SKIN\nattribute vec4 w; uniform vec4 b[120];\n#endif\n"
-"void main() {\n  vec3 P = p;\n"
+"#version 120\nattribute vec3 p; attribute vec2 t; attribute vec4 c; uniform vec4 s; uniform vec4 k; uniform vec4 m; uniform vec4 q4; uniform vec4 u[14]; varying vec2 uv; varying vec4 vc; varying float fg;\n"
+"#ifdef SKIN\nattribute vec4 w; uniform vec4 b[192];\n#endif\n"
+"void main() {\n  vec3 P = p; vec2 T = t;\n"
 "#ifdef SKIN\n"
 "  int i = int(w.x * 3.0 + 0.5), j = int(w.y * 3.0 + 0.5);\n"
-"  vec4 v = vec4(p, 1.0);\n"
-"  P = mix(vec3(dot(b[j], v), dot(b[j + 1], v), dot(b[j + 2], v)), vec3(dot(b[i], v), dot(b[i + 1], v), dot(b[i + 2], v)), (w.z * 256.0 + w.w) / 65535.0);\n#endif\n"
+"  vec4 v = vec4(p, 1.0); float e = (w.z * 256.0 + w.w) / 65535.0;\n"
+"  P = mix(vec3(dot(b[j], v), dot(b[j + 1], v), dot(b[j + 2], v)), vec3(dot(b[i], v), dot(b[i + 1], v), dot(b[i + 2], v)), e);\n"
+"  vec3 n = (floor(c.xyz * 255.0 + 0.5) - 128.0) / 127.0;\n"
+"  n = mix(vec3(dot(b[j].xyz, n), dot(b[j + 1].xyz, n), dot(b[j + 2].xyz, n)), vec3(dot(b[i].xyz, n), dot(b[i + 1].xyz, n), dot(b[i + 2].xyz, n)), e);\n#endif\n"
+"#ifdef LINE\n  P += n * u[6].x;\n#endif\n"
 "  vec4 h = P.x * u[0] + P.y * u[1] + P.z * u[2] + u[3];\n"
 "  vec3 q = floor(h.xyz * vec3(16.0, 16.0, 1.0) / h.w);\n"
+"  if (h.w > 0.0 && q.z < 98288.0) q.z = min(q.z, 65535.0);\n"
 "  gl_Position = vec4(((q.xy - vec2(u[8].w, u[9].w)) * 0.0625 * s.xy - 1.0) * h.w, (q.z * 1.52587890625e-5 * 2.0 - 1.0) * h.w, h.w);\n"
-"  uv = t * s.zw + t.yx * m.xy + k.zw;\n"
+"#ifndef LINE\n  T += u[6].yz;\n#endif\n"
+"  uv = T * s.zw + T.yx * m.xy + k.zw;\n"
 "#ifdef LIT\n"
-"  vec3 n = floor(c.xyz * 255.0 + 0.5) - 128.0;\n"
-"#ifdef SKIN\n  n = vec3(dot(b[i].xyz, n), dot(b[i + 1].xyz, n), dot(b[i + 2].xyz, n));\n#endif\n"
-"  vec4 l = max(n.x * u[5] + n.y * u[6] + n.z * u[7], 0.0);\n"
-"  vec3 o = floor(clamp(l.x * u[8].xyz + l.y * u[9].xyz + l.z * u[10].xyz + l.w * u[11].xyz + u[4].xyz, 0.0, 255.0)) / 255.0;\n"
-"  float a = u[4].w;\n#else\n  vec3 o = c.xyz;\n  float a = c.w * 255.0;\n#endif\n"
+"  vec3 l = n.x * u[7].xyz + n.y * u[12].xyz + n.z * u[13].xyz;\n"
+"  vec3 o = floor(clamp((clamp(l.x * u[8].xyz + l.y * u[9].xyz + l.z * u[10].xyz, 0.0, 128.0) + u[11].xyz) * 128.0, 0.0, 128.0)) / 255.0;\n"
+"  float a = 128.0;\n#else\n"
+"#ifdef LINE\n  vec3 o = vec3(0.0);\n#else\n  vec3 o = floor(min(c.xyz * 255.0 * u[5].xyz + 0.01, 255.0)) / 255.0;\n#endif\n"
+"  float a = floor(min(c.w * 255.0 * u[5].w + 0.01, 255.0));\n#endif\n"
 "  vc = vec4(o * q4.xyz, a * q4.w);\n"
-"#ifdef FOG\n  fg = floor(clamp(h.w * u[4].x + u[4].y, 0.0, 255.0)) / 255.0;\n#endif\n"
+"#ifdef FOG\n  fg = floor(max(min((h.w * u[6].w + u[4].z) * u[4].x + 255.0, 255.0), u[4].y)) / 255.0;\n#endif\n"
 "}\n";
 static const char fs_src[] =
 "#version 120\nvarying vec2 uv; varying vec4 vc; varying float fg; uniform vec3 fc; uniform sampler2D tx; uniform sampler2D dp; uniform float ar;\n"
@@ -116,7 +125,8 @@ enum { SF_PLAIN, SF_TEX, SF_FLAT, SF_OVER, SF_PM, SF_LUT, SURFACES };   /* FLAT:
 typedef struct { GLuint id; GLint s, k, m, q, ar, u, fc, b; } Prog;
 static Prog progs[5][SURFACES][3][2];                                 /* l'ultimo: con la nebbia */
 /* La nebbia serve ai fondali: vertici della CPU e strisce colorate, su texture comuni. Gli altri si disegnano senza. */
-static int foggy(int from, int sf) { return from != HW_LIT && from != HW_LIT + 2 && sf != SF_LUT && sf != SF_PM; }
+static int foggy(int from, int sf) { (void)from; return sf != SF_LUT && sf != SF_PM; }
+static int boned(int from) { return from && from != ZK_RIGID; }
 #ifdef __vita__
 /* Compilare sulla console costa circa mezzo secondo l'uno: i risultati restano in un file, per testo del sorgente. */
 #define READY "ur0:data/zatch-shader.bin"
@@ -152,13 +162,13 @@ static void ready_save(void) {
 #endif
 static GLuint shader(GLenum type, const char *src, int from, int sf, int test, int fog) {
     static const char *const sfs[SURFACES] = { "", "#define TEX\n", "#define FLAT\n", "#define TEX\n#define OVER\n", "#define TEX\n#define PM\n", "#define LUT\n" }, *const tests[3] = { "", "#define GE\n", "#define LT\n" };
-    char b[4600];
+    char b[5600];
     const char *body = src, *p = b;
     size_t h = 0;
     if (!strncmp(src, "#version", 8)) { h = (size_t)(strchr(src, '\n') - src) + 1; body = src + h; }
     /* solo ciò che cambia davvero qualcosa: così le varianti sono 45 invece di 150 */
     const int vertex = type == VERTEX;
-    snprintf(b, sizeof b, "%.*s%s%s%s%s%s%s", (int)h, src, vertex && sf != SF_LUT ? "" : sfs[sf], vertex && (from & 1) ? "#define LIT\n" : "", vertex && from > 2 ? "#define SKIN\n" : "", vertex ? "" : tests[test], fog ? "#define FOG\n" : "", body);
+    snprintf(b, sizeof b, "%.*s%s%s%s%s%s%s", (int)h, src, vertex && sf != SF_LUT ? "" : sfs[sf], !vertex ? "" : from == ZK_TOON ? "#define LIT\n" : from == ZK_LINE ? "#define LINE\n" : "", vertex && boned(from) ? "#define SKIN\n" : "", vertex ? "" : tests[test], fog ? "#define FOG\n" : "", body);
     GLuint o = glCreateShader(type);
     GLint ok = 0;
 #ifdef __vita__
@@ -184,13 +194,13 @@ static void make_programs(void) {
         g->id = glCreateProgram();
         glAttachShader(g->id, shader(VERTEX, from ? hw_src : vs_src, from, sf, test, fog));
         glAttachShader(g->id, shader(FRAGMENT, fs_src, from, sf, test, fog));
-        glBindAttribLocation(g->id, 0, "p"); glBindAttribLocation(g->id, 1, "t"); glBindAttribLocation(g->id, 2, "c"); if (from > 2) glBindAttribLocation(g->id, 3, "w");
+        glBindAttribLocation(g->id, 0, "p"); glBindAttribLocation(g->id, 1, "t"); glBindAttribLocation(g->id, 2, "c"); if (boned(from)) glBindAttribLocation(g->id, 3, "w");
         glLinkProgram(g->id);
         GLint ok = 0;
         glGetProgramiv(g->id, GL_LINK_STATUS, &ok);
         if (!ok) rt_fatal(NULL, "programma %d %d %d non collegato", from, sf, test);
         g->s = glGetUniformLocation(g->id, "s"); g->k = glGetUniformLocation(g->id, "k"); g->ar = glGetUniformLocation(g->id, "ar"); g->fc = fog ? glGetUniformLocation(g->id, "fc") : -1;
-        g->b = from > 2 ? glGetUniformLocation(g->id, "b") : -1; g->u = from ? glGetUniformLocation(g->id, "u") : -1; g->m = from ? glGetUniformLocation(g->id, "m") : -1; g->q = from ? glGetUniformLocation(g->id, "q4") : -1;
+        g->b = boned(from) ? glGetUniformLocation(g->id, "b") : -1; g->u = from ? glGetUniformLocation(g->id, "u") : -1; g->m = from ? glGetUniformLocation(g->id, "m") : -1; g->q = from ? glGetUniformLocation(g->id, "q4") : -1;
         glUseProgram(g->id);
         if (sf) glUniform1i(glGetUniformLocation(g->id, "tx"), 0);
         if (sf == SF_LUT) glUniform1i(glGetUniformLocation(g->id, "dp"), 1);
@@ -209,7 +219,7 @@ static GLuint vbo[3], ibo[3], hbo[3];
 static u8 z_dirty[RT_SLOTS + POOL];
 static int vbo_at;
 /* stato GL corrente: -1 = ignoto */
-static struct { int rt, blend, cmask, zt, zw, prog, hw, cull, uni, bone; u32 texid; int sc[4]; float aref; float sx, sy, su, sv, k, ou, ov, tu, tv; u8 tint[4]; int fogcol; } cur;
+static struct { int rt, blend, cmask, zt, zw, prog, hw, cull, uni, bone, nbone; u32 texid; int sc[4]; float aref; float sx, sy, su, sv, k, ou, ov, tu, tv; u8 tint[4]; int fogcol; } cur;
 static void forget(void) { memset(&cur, 0xff, sizeof cur); cur.aref = -1; }
 
 static void make_target(const PkCmd *c) {
@@ -364,11 +374,11 @@ static void draw(const PkCmd *c) {
     if (fog) { const u8 *q = c->d.fogcol; int v = q[0] | q[1] << 8 | q[2] << 16; if (cur.fogcol != v) { glUniform3f(g->fc, (float)q[0] / 255, (float)q[1] / 255, (float)q[2] / 255); cur.fogcol = v; } }
     float sx = 2.0f / (float)r->w, sy = 2.0f / (float)r->h, k = kind ? 1.9921875f : 1.0f;
     if (cur.sx != sx || cur.sy != sy || cur.su != c->d.su || cur.sv != c->d.sv) { glUniform4f(g->s, sx, sy, c->d.su, c->d.sv); cur.sx = sx; cur.sy = sy; cur.su = c->d.su; cur.sv = c->d.sv; }
-    int from = c->d.hw ? 1 + c->d.bank + (c->d.hw > 2 ? 64 : 0) : 0;                              /* 0 vertici di rec.c, 1 strisce del pacchetto, poi i banchi dei modelli fermi */
+    int from = c->d.hw ? 1 + c->d.bank + (boned(c->d.hw) ? 64 : 0) : 0;                              /* 0 vertici di rec.c, 1 strisce del pacchetto, poi i banchi dei modelli fermi */
     if (cur.hw != from) { cur.hw = from; layout(from); }
     if (cur.cull != c->d.cull) { cur.cull = c->d.cull; if (!cur.cull) glDisable(GL_CULL_FACE); else { glEnable(GL_CULL_FACE); glCullFace(cur.cull == 1 ? GL_FRONT : GL_BACK); } }
-    if (c->d.hw && cur.uni != c->d.uni) { glUniform4fv(g->u, c->d.hw & 1 ? 12 : 10, uni_[c->d.uni].u[0]); cur.uni = c->d.uni; }
-    if (c->d.hw > 2 && cur.bone != c->d.bone) { glUniform4fv(g->b, c->d.nbone * 3, bone_[c->d.bone][0]); cur.bone = c->d.bone; }
+    if (c->d.hw && cur.uni != c->d.uni) { glUniform4fv(g->u, 14, uni_[c->d.uni].u[0]); cur.uni = c->d.uni; }
+    if (boned(c->d.hw) && (cur.bone != c->d.bone || cur.nbone < c->d.nbone)) { glUniform4fv(g->b, c->d.nbone * 3, bone_[c->d.bone][0]); cur.bone = c->d.bone; cur.nbone = c->d.nbone; }
     if (cur.k != k || cur.ou != c->d.ou || cur.ov != c->d.ov) { glUniform4f(g->k, k, 0, c->d.ou, c->d.ov); cur.k = k; cur.ou = c->d.ou; cur.ov = c->d.ov; }
     if (c->d.hw && (cur.tu != c->d.tu || cur.tv != c->d.tv || memcmp(cur.tint, c->d.tint, 4))) {
         const u8 *q = c->d.tint;

@@ -63,8 +63,12 @@ typedef struct {
  * Le catene di kernel dei modelli fanno ciò che fa uno shader: matrice e luci. La VU passa i vertici com'erano (vu_native.c). */
 typedef struct { float x, y, z, u, v; u8 c[4]; } HwVertex;           /* c: colore e alfa, o normale * 127 + 128 */
 /* u: 0-3 matrice per colonne, fino ai pixel del GS; 4 colore ambiente e alfa (senza luci: nebbia = w x + y, 0-255); 5-7 direzioni di quattro luci; 8-11 i loro colori (in w di 8 e 9 l'origine dello schermo) */
-typedef struct { float u[12][4]; } HwParams;
-enum { HW_LIT = 1, HW_COLOR = 2, HW_PARAMS = 8, HW_CULL_BACK = 16, HW_CULL_FRONT = 32, HW_REF = 64, HW_SKIN = 128, HW_BONES = 256, HW_MOVE = 512 };
+/* In Zatch (zlots.c): 0-3 matrice per colonne; 4 nebbia (pendenza, minimo, inizio); 5 colore; 6 spessore del contorno, scorrimento della texture, segno di w nella nebbia;
+ * 7, 12, 13 direzioni delle luci; 8-10 i loro colori (in w di 8 e 9 l'origine dello schermo); 11 ambiente. */
+typedef struct { float u[14][4]; } HwParams;
+enum { HW_LIT = 1, HW_COLOR = 2, HW_PARAMS = 8, HW_CULL_BACK = 16, HW_CULL_FRONT = 32, HW_REF = 64, HW_SKIN = 128, HW_BONES = 256, HW_MOVE = 512, HW_TOON = 1024 };      /* HW_TOON: luce a fumetto, e poi la sagoma nera */
+/* Come si disegna un riferimento (PkCmd.d.hw): 0 vertici della CPU. */
+enum { ZK_LINE = 1, ZK_RIGID, ZK_TOON, ZK_SKIN };
 /* 16:9 (runtime/wide.c, vu_native.c): lo schermo della Vita contro il 4:3 del gioco */
 #define WIDE (960.f / 544 * 3 / 4)
 extern int g_wide;
@@ -75,13 +79,21 @@ typedef struct { u8 *(*open)(const HwMesh *m, u32 size); void (*done)(void); } H
 enum { LOT_BANKS = 8, BANK_VERTS = 65536 };
 /* HW_SKIN: i vertici sono a riposo e li muove la GPU (due ossa, il peso della prima su 16 bit). HW_BONES: prima del riferimento arriva la tavolozza nuova,
  * il conto in 16 byte e poi le matrici per righe. HW_MOVE: sei numeri, la texture che scorre: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5. */
-enum { BONES = 40 };
+enum { BONES = 64 };
 typedef struct { u8 a, b, hi, lo; } HwSkin;
-typedef struct { u32 n, ver; float m[BONES][3][4]; } HwPalette;
+typedef struct { u32 n, ver; float m[BONES][3][4]; u32 nfresh; u8 fresh[BONES]; } HwPalette;      /* fresh: le ossa arrivate con l'ultimo lotto */
 extern HwPalette g_palette; extern float g_move[8];                /* gli ultimi arrivati, dal thread GS */
 typedef struct { const HwVertex *v; const HwSkin *skin; const u8 *f; const u16 *index; u32 ni, bank, alpha, bones; float box[4], mid[3]; } HwRef;      /* mid: il centro dei vertici */
 void lots_init(void *(*alloc)(u32));
 void lots_image(void);
+int bank_put(const HwVertex *v, const HwSkin *skin, const u8 *f, u32 n, u32 alpha, HwRef *out, u32 *gen);
+int bank_alive(u32 b, u32 gen);
+extern const u8 *g_stable_lo, *g_stable_hi;
+/* zlots.c */
+int zlot(const v128 *M, const u8 *p, u32 n, int skin, int toon, int cull, const v128 *tint, const v128 *fog);
+void zlots_image(void); void zlots_forget(void);
+extern int g_zlots_off;
+extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes; } g_zlots;
 const HwVertex *lots_bank(u32 k);
 const HwSkin *lots_skin(u32 k);
 extern _Atomic u32 g_bank_ver[LOT_BANKS];

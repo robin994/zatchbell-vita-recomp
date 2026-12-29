@@ -14,6 +14,7 @@ static Vif vif;
 static u8 carry[1 << 16];
 static u32 carry_n, direct_left;
 static u32 open_left, open_at;                                          /* quadword che mancano all'UNPACK aperto, e dove vanno */
+static int whole_;
 static struct { const u8 *p; u32 at, n; } lent;                         /* un lotto che resta nel pacchetto (feed_zatch) */
 struct GfxStats g_gfx;
 GifLink g_gif_link = { gif_feed, gif_kick, NULL, NULL, NULL };
@@ -106,7 +107,7 @@ static void run(u32 pc) {
 void vif1_state(int save) {
     static v128 m[1024]; static u32 c[2048 * 2]; static Vu v; static Vif f;
     if (save) { memcpy(m, mem1, sizeof m); memcpy(c, code1, sizeof c); v = vu1; f = vif; }
-    else { memcpy(mem1, m, sizeof m); memcpy(code1, c, sizeof c); vu1 = v; vif = f; image1 = NULL; carry_n = direct_left = open_left = 0; lent.p = NULL; }
+    else { memcpy(mem1, m, sizeof m); memcpy(code1, c, sizeof c); vu1 = v; vif = f; image1 = NULL; carry_n = direct_left = open_left = 0; whole_ = 0; lent.p = NULL; }
 }
 /* Restituisce i byte consumati, 0 se il comando non è completo. */
 static u32 command(const u8 *p, u32 n) {
@@ -253,6 +254,7 @@ static void start(u32 pc) {
     }
     run(pc);
 }
+static int whole_;                                                    /* il comando è arrivato da solo (nell'etichetta DMA): il lotto intero è il pezzo dopo */
 static void feed_zatch(const u8 *d, u32 n) {
     while (n) {
         if (carry_n) {                                                  /* un comando spezzato: a mano a mano, finché command() lo accetta */
@@ -268,6 +270,10 @@ static void feed_zatch(const u8 *d, u32 n) {
                 else if (carry_n == sizeof carry) rt_fatal(NULL, "VIF1: comando troppo lungo");
             }
             continue;
+        }
+        if (whole_) {
+            whole_ = 0;
+            if (!direct_left && !lent.p && n >= open_left * 16) { lent.p = d; lent.at = open_at; lent.n = open_left; d += open_left * 16; n -= open_left * 16; open_left = 0; continue; }
         }
         if (direct_left | open_left) {
             const u32 want = direct_left ? direct_left : open_left, q = n / 16 < want ? n / 16 : want;
@@ -289,7 +295,7 @@ static void feed_zatch(const u8 *d, u32 n) {
                 d += 4; n -= 4;
                 if (lent.p && at < lent.at + lent.n && at + num > lent.at) lent_write();
                 if (imm >> 15 && num > 1 && n >= num * 16 && !lent.p) { lent.p = d; lent.at = at; lent.n = num; d += num * 16; n -= num * 16; }
-                else { open_left = num; open_at = at; }
+                else { open_left = num; open_at = at; whole_ = !n && imm >> 15 && num > 1; }
                 continue;
             }
         }

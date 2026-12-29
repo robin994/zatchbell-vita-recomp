@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "gfx.h"
 #include "packet.h"
+#include "lots.h"
 
 extern u16 g_clut[512];
 extern u32 g_clut_ver;
@@ -19,7 +20,8 @@ static Packet *need(u32 verts, u32 texels, u32 cmds) {                   /* un i
     if (!pk) { pk = packet_next(); pk->ntag = pk->nhv = pk->nuni = pk->nbone = pk->ncmd = pk->nvert = pk->nindex = pk->ntexel = pk->ncell = pk->end = 0; }
     return pk;
 }
-void rec_finish(void) { if (pk && pk->ncmd) { packet_submit(pk); pk = NULL; pack_no++; } }
+static void hw_close(void);
+void rec_finish(void) { hw_close(); if (pk && pk->ncmd) { packet_submit(pk); pk = NULL; pack_no++; } }
 static void in_order(u32 n) {                                           /* triangoli sciolti: indici in fila */
     for (u32 k = 0; k < n; k++) pk->index[pk->nindex + k] = (u16)(pk->nvert + k);
     pk->nindex += n; pk->nvert += n;
@@ -210,7 +212,7 @@ static u64 mix(u64 h, const void *p, u32 n) { const u8 *b = p; for (u32 k = 0; k
 /* Un trasferimento ha toccato questi blocchi: i bersagli che ci stanno sotto vanno riguardati. Farlo a ogni caricamento
  * per tutti costerebbe 2560 blocchi alla volta. */
 static void written(u32 a, u32 b);
-static void rec_written(u32 a, u32 b) { PART(0, 15, written(a, b)); }
+static void rec_written(u32 a, u32 b) { hw_close(); PART(0, 15, written(a, b)); }
 static void written(u32 a, u32 b) {
     for (int n = 0; n < RT_SLOTS; n++) {
         u32 lo = rts[n].fbp * 32, hi = lo + (rts[n].psm == CT16 ? (rts[n].h + 63) / 64 : (rts[n].h + 31) / 32) * rts[n].bw * 32;
@@ -469,7 +471,7 @@ found:
 
 /* ---- lotti ---- */
 static int prev_ok;                                                     /* l'ultimo comando è un lotto a cui si può aggiungere */
-static struct { u32 pack, cmd, uni_pack, uni; int ok; u8 in[2]; u32 lo, hi; float su, sv, move[6]; int moved; u32 bone_pack, bone_ver, bone; } hw_last;                               /* l'ultima messa nel pacchetto */
+static struct { u32 pack, cmd, uni_pack, uni; int ok; u8 in[2]; u32 lo, hi; float su, sv, move[6]; int moved; u32 bone_pack, bone_ver, bone; int calm; } hw_last;                               /* l'ultima messa nel pacchetto */
 static struct { int rt; u32 drawn; } shown = { -1, 0 };
 static int scene = -1;                                                  /* lo schermo su cui si sta disegnando */
 static u32 ticks, flip_at;
@@ -540,29 +542,11 @@ static u32 vertices(PkVertex *o, const GsState *s, const GsVertex *v, u32 n, flo
 static void once(u32 *seen, const char *what, u32 v) { if (!*seen) { *seen = 1; rt_log("backend: %s non gestito (%x)", what, v); } }
 
 /* ---- strisce per la GPU ---- */
-static struct { const HwMesh *m; const HwParams *p; const HwVertex *v; const u8 *f; const HwRef *r; int paint, skin, move; } hw;       /* quella in arrivo */
+static struct { const HwMesh *m; const HwParams *p; const HwRef *r; int kind; } hw;       /* il lotto fermo in arrivo (zlots.c) */
 static void hw_bones(void) {
-    if (!hw.skin || (hw_last.bone_pack == pack_no && hw_last.bone_ver == g_palette.ver)) return;
+    if (hw.kind == ZK_RIGID || (hw_last.bone_pack == pack_no && hw_last.bone_ver == g_palette.ver)) return;
     memcpy(pk->bone[pk->nbone], g_palette.m, g_palette.n * sizeof *pk->bone);
-    hw_last.bone = pk->nbone; pk->nbone += g_palette.n; hw_last.bone_pack = pack_no; hw_last.bone_ver = g_palette.ver;
-}
-/* I vertici di un riferimento come li avrebbe fatti la CPU: per quando servono qui, o nel pacchetto. */
-static void hw_loose(void) {
-    static HwVertex o[256];
-    const float *t = g_move;
-    memcpy(o, hw.v, hw.m->n * sizeof *o);
-    for (u32 k = 0; k < hw.m->n; k++) {
-        HwVertex *v = &o[k];
-        if (hw.skin) {
-            const HwSkin *s = &hw.r->skin[k];
-            const float (*a)[4] = g_palette.m[s->a], (*b)[4] = g_palette.m[s->b], w = (float)(s->hi << 8 | s->lo) / 65535, x = v->x, y = v->y, z = v->z;
-            float q[3]; for (int j = 0; j < 3; j++) q[j] = (a[j][0] * x + a[j][1] * y + a[j][2] * z + a[j][3]) * w + (b[j][0] * x + b[j][1] * y + b[j][2] * z + b[j][3]) * (1 - w);
-            v->x = q[0]; v->y = q[1]; v->z = q[2];
-            if (hw.m->what & HW_LIT) { float c[3]; for (int j = 0; j < 3; j++) c[j] = (float)v->c[j] - 128; for (int j = 0; j < 3; j++) { float e = a[j][0] * c[0] + a[j][1] * c[1] + a[j][2] * c[2] + 128.5f; v->c[j] = (u8)(e < 0 ? 0 : e > 255 ? 255 : e); } }
-        }
-        if (hw.move) { const float u = v->u; v->u = t[0] * u + t[1] * v->v + t[2]; v->v = t[3] * u + t[4] * v->v + t[5]; }
-    }
-    hw.v = o; hw.r = NULL; hw.skin = hw.move = 0;
+    hw_last.bone = pk->nbone; pk->nbone += BONES; hw_last.bone_pack = pack_no; hw_last.bone_ver = g_palette.ver;      /* posto per tutte: le altre arrivano dopo */
 }
 static void hw_uniform(void) {
     if (hw_last.uni_pack == pack_no && !memcmp(&pk->uni[hw_last.uni], hw.p, sizeof *hw.p)) return;
@@ -578,65 +562,86 @@ static void copy_ahead(void *d, const void *s, size_t n) {
 static int hw_inside(float su, float sv, const u8 in[2]) {
     float box[4] = { 9e9f, -9e9f, 9e9f, -9e9f };
     if (!in[0] && !in[1]) return 1;
-    if (hw.r) for (int k = 0; k < 4; k++) {
-        float u = hw.r->box[k & 1], v = hw.r->box[2 + (k >> 1)];
-        if (hw.move) { const float w = u; u = g_move[0] * w + g_move[1] * v + g_move[2]; v = g_move[3] * w + g_move[4] * v + g_move[5]; }
-        widen(box, u * su, v * sv);
-    }
-    else for (u32 k = 0; k < hw.m->n; k++) widen(box, hw.v[k].u * su, hw.v[k].v * sv);
+    for (int k = 0; k < 4; k++) widen(box, (hw.r->box[k & 1] + hw.p->u[6][1]) * su, (hw.r->box[2 + (k >> 1)] + hw.p->u[6][2]) * sv);
     return box_in(box, in);
 }
 static u32 hw_lo, hw_hi;                                                 /* la sua alfa */
-static u8 hw_kind(void) { return hw.paint >= 0 ? HW_COLOR : (hw.m->what & (HW_LIT | HW_COLOR)) + (hw.skin ? 2 : 0); }          /* paint: il colore del vertice non conta (DECAL, maschere nell'alfa) */
-static u8 hw_cull(void) { return hw.m->what & HW_CULL_BACK ? 1 : hw.m->what & HW_CULL_FRONT ? 2 : 0; }
-static u8 hw_bank(void) { return hw.r ? (u8)(hw.r->bank + 1) : 0; }
-/* Chi è il modello: i vertici fermi stanno sempre allo stesso posto; gli altri si riconoscono da quanti sono e da come portano la texture. */
-static void hw_tag(void) {
-    if (!g_smooth || pk->ntag >= PK_TAGS) return;
-    u32 key; float mid[3] = { 0, 0, 0 };
-    if (hw.r) { key = (u32)((uintptr_t)hw.r->v >> 2); memcpy(mid, hw.r->mid, sizeof mid); }
-    else { u32 a[6]; const HwVertex *v = hw.v, *w = &hw.v[hw.m->n - 1]; memcpy(a, &v->u, 12); memcpy(a + 3, &w->u, 12); key = hw.m->n | 1u << 31; for (int k = 0; k < 6; k++) key = (key ^ a[k]) * 0x01000193u;
-        const u32 step = hw.m->n / 8 + 1; float c = 0; for (u32 k = 0; k < hw.m->n; k += step) { mid[0] += v[k].x; mid[1] += v[k].y; mid[2] += v[k].z; c++; }
-        for (int k = 0; k < 3; k++) mid[k] /= c; }
-    pk->tag[pk->ntag++] = (PkTag){ key, (u16)hw_last.uni, (u16)(hw.skin ? hw_last.bone : 0xffff), { mid[0], mid[1], mid[2] } };
-}
-static void hw_append(PkCmd *c) {
-    hw_tag();
-    if (hw.r) { copy_ahead(&pk->index[pk->nindex], hw.r->index, hw.r->ni * sizeof(u16)); c->d.count += hw.r->ni; pk->nindex += hw.r->ni; return; }
-    copy_ahead(&pk->hv[pk->nhv], hw.v, hw.m->n * sizeof *hw.v);
-    if (hw.paint >= 0) for (u32 k = 0; k < hw.m->n; k++) memset(pk->hv[pk->nhv + k].c, hw.paint, 4);
-    u32 ni = hw_strip(&pk->index[pk->nindex], hw.f, hw.m->n, pk->nhv);
-    c->d.count += ni; pk->nindex += ni; pk->nhv += hw.m->n;
-}
-/* Gli stessi conti dello shader, per i pochi casi in cui i vertici servono qui (composizioni piccole, maschere nell'alfa). */
-static u32 hw_soften(PkVertex *o, u16 *index) {
-    const float (*u)[4] = hw.p->u;
-    u32 n = hw.m->n, ni = 0;
-    for (u32 k = 0; k < n; k++) {
-        const HwVertex *v = &hw.v[k];
-        float h[4], c[4];
-        for (int j = 0; j < 4; j++) h[j] = v->x * u[0][j] + v->y * u[1][j] + v->z * u[2][j] + u[3][j];
-        float q = h[3] ? 1 / h[3] : 1e30f;
-        o[k].x = ((float)(s32)(h[0] * q * 16) - u[8][3]) / 16; o[k].y = ((float)(s32)(h[1] * q * 16) - u[9][3]) / 16; o[k].z = h[2] * q / (Z_MAX + 1.0f); o[k].w = h[3] > 0 ? h[3] : 0;
-        o[k].u = v->u; o[k].v = v->v; o[k].f = 1;
-        for (int j = 0; j < 4; j++) c[j] = v->c[j];
-        if (hw.m->what & HW_LIT) {
-            float l[4];
-            for (int j = 0; j < 4; j++) { l[j] = (c[0] - 128) * u[5][j] + (c[1] - 128) * u[6][j] + (c[2] - 128) * u[7][j]; if (l[j] < 0) l[j] = 0; }
-            for (int j = 0; j < 3; j++) { c[j] = l[0] * u[8][j] + l[1] * u[9][j] + l[2] * u[10][j] + l[3] * u[11][j] + u[4][j]; c[j] = c[j] < 0 ? 0 : c[j] > 255 ? 255 : c[j]; }
-            c[3] = u[4][3];
+static u8 hw_cull(void) { return hw.kind == ZK_LINE ? 1 : hw.m->what & HW_CULL_BACK ? 1 : hw.m->what & HW_CULL_FRONT ? 2 : 0; }
+static void hw_append(PkCmd *c) { copy_ahead(&pk->index[pk->nindex], hw.r->index, hw.r->ni * sizeof(u16)); c->d.count += hw.r->ni; pk->nindex += hw.r->ni; }
+/* Le sagome nere aspettano la fine del personaggio: una per lotto, in mezzo ai lotti, erano due disegni ciascuna. Copiano il comando dei lotti accesi. */
+enum { LATER = 1024 };
+static struct { u32 n, ni; PkCmd c; struct { const u16 *index; u32 ni, bank; } r[LATER]; } later;
+static int hw_ran;                                                       /* l'ultimo lotto è andato nel pacchetto come riferimento */
+static void hw_lines(void) {
+    const u32 n = later.n;
+    if (!n) return;
+    later.n = later.ni = 0;
+    for (u32 b = 0; b < LOT_BANKS; b++) {
+        PkCmd *c = NULL;
+        for (u32 k = 0; k < n; k++) if (later.r[k].bank == b) {
+            if (!c) { c = &pk->cmd[pk->ncmd++]; *c = later.c; c->d.hw = ZK_LINE; c->d.cull = 1; c->d.first = pk->nindex; c->d.count = 0; c->d.bank = (u8)(b + 1); g_rec.draws++; }
+            copy_ahead(&pk->index[pk->nindex], later.r[k].index, later.r[k].ni * sizeof(u16)); c->d.count += later.r[k].ni; pk->nindex += later.r[k].ni;
         }
-        for (int j = 0; j < 4; j++) o[k].c[j] = (u8)(hw.paint >= 0 ? hw.paint : c[j]);
+    }
+    hw_last.ok = 0; prev_ok = 0;
+}
+/* Fine di una fila di lotti con lo stesso stato del GS: le sagome rimaste, poi la seconda passata (solo i pixel bocciati) di tutta la fila. */
+static struct { u32 first; int on; u8 zwrite, cmask; } twice;
+static void hw_close(void) {
+    hw_lines();
+    if (!twice.on) return;
+    twice.on = 0; hw_last.ok = 0; prev_ok = 0;
+    for (u32 k = twice.first, e = pk->ncmd; k < e; k++) {
+        if (!pk->cmd[k].d.count) continue;
+        PkCmd *c = &pk->cmd[pk->ncmd++];
+        *c = pk->cmd[k]; c->d.atest = AT_LT; c->d.zwrite = twice.zwrite; c->d.cmask = twice.cmask; g_rec.second++;
+    }
+}
+/* Gli stessi conti dello shader, per i pochi casi in cui i vertici servono qui (composizioni piccole, maschere nell'alfa). paint: il colore non conta. */
+static u32 hw_soften(PkVertex *o, u16 *index, int kind, int cull, int paint) {
+    const float (*u)[4] = hw.p->u;
+    const u32 n = hw.m->n; u32 ni = 0;
+    for (u32 k = 0; k < n; k++) {
+        const HwVertex *v = &hw.r->v[k];
+        float p[3] = { v->x, v->y, v->z }, e[3], h[4], c[4]; const float ou = kind == ZK_LINE ? 0 : u[6][1], ov = kind == ZK_LINE ? 0 : u[6][2];
+        for (int j = 0; j < 3; j++) e[j] = ((float)v->c[j] - 128) / 127;
+        if (kind != ZK_RIGID) {
+            const HwSkin *s = &hw.r->skin[k]; const float (*a)[4] = g_palette.m[s->a], (*b)[4] = g_palette.m[s->b], w = (float)(s->hi << 8 | s->lo) / 65535;
+            float q[3], r[3];
+            for (int j = 0; j < 3; j++) { float x[4]; for (int i = 0; i < 4; i++) x[i] = b[j][i] + (a[j][i] - b[j][i]) * w; q[j] = x[0] * p[0] + x[1] * p[1] + x[2] * p[2] + x[3]; r[j] = x[0] * e[0] + x[1] * e[1] + x[2] * e[2]; }
+            for (int j = 0; j < 3; j++) { e[j] = r[j]; p[j] = q[j] + (kind == ZK_LINE ? r[j] * u[6][0] : 0); }
+        }
+        for (int j = 0; j < 4; j++) h[j] = p[0] * u[0][j] + p[1] * u[1][j] + p[2] * u[2][j] + u[3][j];
+        const float q = h[3] ? 1 / h[3] : 1e30f, z = h[2] * q;
+        o[k].x = (floorf(h[0] * q * 16) - u[8][3]) / 16; o[k].y = (floorf(h[1] * q * 16) - u[9][3]) / 16; o[k].z = (z > Z_MAX ? Z_MAX : floorf(z)) / (Z_MAX + 1.0f); o[k].w = h[3] > 0 ? h[3] : 0;
+        o[k].u = v->u + ou; o[k].v = v->v + ov;
+        { float f = (h[3] * u[6][3] + u[4][2]) * u[4][0] + 255; f = f > 255 ? 255 : f; f = f < u[4][1] ? u[4][1] : f; o[k].f = floorf(f) / 255; }
+        if (kind == ZK_TOON) {
+            float l[3]; for (int j = 0; j < 3; j++) l[j] = e[0] * u[7][j] + e[1] * u[12][j] + e[2] * u[13][j];
+            for (int j = 0; j < 3; j++) { float x = l[0] * u[8][j] + l[1] * u[9][j] + l[2] * u[10][j]; x = x < 0 ? 0 : x > 128 ? 128 : x; x = (x + u[11][j]) * 128; c[j] = x < 0 ? 0 : x > 128 ? 128 : x; }
+            c[3] = 128;
+        } else for (int j = 0; j < 4; j++) c[j] = kind == ZK_LINE && j < 3 ? 0 : (float)v->c[j] * u[5][j];
+        for (int j = 0; j < 4; j++) o[k].c[j] = (u8)(paint >= 0 ? (float)paint : c[j] > 255 ? 255 : c[j]);
     }
     static u16 all[768];
-    for (u32 k = 0, m = hw_strip(all, hw.f, n, 0); k < m; k += 3) {
+    for (u32 k = 0, m = hw_strip(all, hw.r->f, n, 0); k < m; k += 3) {
         const PkVertex *a = &o[all[k]], *b = &o[all[k + 1]], *c = &o[all[k + 2]];
         if (a->w <= 0 || b->w <= 0 || c->w <= 0) continue;
-        float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);           /* y in giù */
-        if ((hw.m->what & HW_CULL_BACK && area > 0) || (hw.m->what & HW_CULL_FRONT && area <= 0)) continue;
+        const float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);           /* y in giù */
+        if ((cull == 1 && area > 0) || (cull == 2 && area <= 0)) continue;
         memcpy(&index[ni], &all[k], 6); ni += 3;
     }
     return ni;
+}
+static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi);
+static void hw_by_cpu(const GsState *s, int paint, u32 lo, u32 hi) {
+    static PkVertex sv_[256]; static u16 si[768];
+    const HwMesh *const m = hw.m; const int toon = hw.kind == ZK_TOON, cull = hw_cull(); u32 ni;
+    ni = hw_soften(sv_, si, hw.kind, cull, paint); hw.m = NULL;
+    if (ni) batch(s, NULL, m->n, sv_, si, ni, lo, hi);
+    hw.m = m;
+    if (toon) { ni = hw_soften(sv_, si, ZK_LINE, 1, paint); hw.m = NULL; if (ni) batch(s, NULL, m->n, sv_, si, ni, lo, hi); }
+    hw.m = NULL;
 }
 /* I vertici arrivano sciolti dal percorso lento (v) o pronti con gli indici da quello nativo (mv). */
 static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi) {
@@ -756,15 +761,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     }
     if (!d.d.cmask && !d.d.zwrite) return;
     if (s->fge && !small(&rts[rt]) && !d.d.lut) { d.d.fog = 1; d.d.fogcol[0] = (u8)s->fogcol; d.d.fogcol[1] = (u8)(s->fogcol >> 8); d.d.fogcol[2] = (u8)(s->fogcol >> 16); }
-    if (hw.m && (small(&rts[rt]) || d.d.lut || (d.d.cmask == 8 && !s->tme && hw.paint < 0))) {
-        static PkVertex sv_[256];
-        static u16 si[768];
-        if (hw.skin || hw.move) hw_loose();
-        u32 ni = hw_soften(sv_, si), nv = hw.m->n;
-        hw.m = NULL;
-        if (ni) batch(s, NULL, nv, sv_, si, ni, lo, hi);
-        return;
-    }
+    if (hw.m && (small(&rts[rt]) || d.d.lut || (d.d.cmask == 8 && !s->tme))) { hw_by_cpu(s, -1, lo, hi); return; }
     if (small(&rts[rt])) {                                               /* non va nel pacchetto: diventa un passo della ricetta */
         static PkVertex loose[65536];
         u32 m = ni;
@@ -788,11 +785,11 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
         return;
     }
     if (hw.m) {
-        need(0, 0, 2);
-        if (pk->nindex + n * 3 > PK_INDEX) { rec_finish(); need(0, 0, 2); }
+        need(0, 0, 64);
+        if (pk->nindex + n * 6 > PK_INDEX) { rec_finish(); need(0, 0, 64); }
         hw_uniform(); hw_bones();
-        if (hw.skin) { d.d.bone = (u16)hw_last.bone; d.d.nbone = (u8)g_palette.n; }
-        d.d.hw = hw_kind(); d.d.cull = hw_cull(); d.d.uni = (u16)hw_last.uni; d.d.bank = hw_bank();
+        if (hw.kind != ZK_RIGID) { d.d.bone = (u16)hw_last.bone; d.d.nbone = (u8)g_palette.n; }
+        d.d.hw = (u8)hw.kind; d.d.cull = hw_cull(); d.d.uni = (u16)hw_last.uni; d.d.bank = (u8)(hw.r->bank + 1);
         d.d.su = su; d.d.sv = sv;
         memset(d.d.tint, 128, 4);
         hw_last.in[0] = turned && dir.in[0]; hw_last.in[1] = turned && dir.in[1]; hw_last.su = su; hw_last.sv = sv;
@@ -801,16 +798,10 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
             memcpy(d.d.tint, dir.tint, 4);
             d.d.ou = m[0]; d.d.su = m[1] * su; d.d.tu = m[2] * sv; d.d.ov = m[3]; d.d.tv = m[4] * su; d.d.sv = m[5] * sv;
         }
-        hw_last.moved = hw.move;
-        if (hw.move) {                                                   /* prima scorre la texture, poi il resto */
-            const float *t = g_move, a = d.d.su, b = d.d.tu, e = d.d.tv, f = d.d.sv;
-            memcpy(hw_last.move, t, sizeof hw_last.move);
-            d.d.su = a * t[0] + b * t[3]; d.d.tu = a * t[1] + b * t[4]; d.d.ou += a * t[2] + b * t[5];
-            d.d.tv = e * t[0] + f * t[3]; d.d.sv = e * t[1] + f * t[4]; d.d.ov += e * t[2] + f * t[5];
-        }
+        if (gain != 128) for (int j = 0; j < 3; j++) { const u32 x = d.d.tint[j] * gain >> 7; d.d.tint[j] = (u8)(x > 255 ? 255 : x); }      /* FIX passa nella tinta */
         d.d.first = pk->nindex;
         PART(0, 10, hw_append(&d));
-        hw_last.ok = !two && !date; hw_last.lo = hw_lo; hw_last.hi = hw_hi; hw_last.pack = pack_no; hw_last.cmd = pk->ncmd;
+        hw_last.ok = !date; hw_last.calm = d.d.zwrite && d.d.ztest != ZT_ALWAYS && (hw.m->alpha & 255) >= 128; hw_last.lo = hw_lo; hw_last.hi = hw_hi; hw_ran = 1; hw_last.pack = pack_no; hw_last.cmd = pk->ncmd;
     } else if (v) {
         need(n * 6 + 6, 0, 2);
         d.d.first = pk->nindex;
@@ -854,7 +845,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     if (date) prev_ok = 0;
     /* Chi scrive solo l'alfa segna i pixel per DATE, e ne conta solo il bit alto (FBA lo mette sempre): 1 o 0. */
     if (!hw.m && d.d.cmask == 8 && !s->tme) { PkVertex *o = pk->vert + pk->nvert - (v ? d.d.count : n); for (u32 k = v ? d.d.count : n; k--; o++) o->c[3] = s->fba || o->c[3] >= 128 ? 255 : 0; }
-    else if (s->fba && !w_fba && !(hw.m && hw.paint >= 0)) once(&w_fba, "FBA", d.d.cmask);
+    else if (s->fba && !w_fba && !hw.m) once(&w_fba, "FBA", d.d.cmask);
     if (hw.m) { pk->cmd[pk->ncmd++] = d; g_rec.draws++; } else add_draw(&d);
     prev_ok = !two && !hw.m;
     if (date) {                                                          /* le ombre: due copie dello stesso lotto */
@@ -864,7 +855,8 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
         c->d.blend = BL_DATE_B; c->d.cmask |= 8;
         prev_ok = 0;
     }
-    if (two && ((afail == 1 && cm) || (afail == 2 && zw))) {              /* seconda passata: solo i pixel bocciati */
+    if (two && hw.m && !date) { if ((afail == 1 && cm) || (afail == 2 && zw)) { twice.on = 1; twice.first = pk->ncmd - 1; twice.zwrite = afail == 1 ? 0 : d.d.zwrite; twice.cmask = afail == 1 ? d.d.cmask : 0; } }
+    else if (two && ((afail == 1 && cm) || (afail == 2 && zw))) {         /* seconda passata: solo i pixel bocciati */
         d.d.atest = AT_LT;
         if (afail == 1) d.d.zwrite = 0; else d.d.cmask = 0;
         pk->cmd[pk->ncmd++] = d;
@@ -872,39 +864,66 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     }
     rts[rt].stamp = g_vram_ver; rts[rt].suspect = 0; rts[rt].drawn = ++draw_clock;
 }
-static void rec_draw(const GsState *s, const GsVertex *v, u32 n) { batch(s, v, n, NULL, NULL, 0, 255, 0); }
-static void rec_mesh(const GsState *s, const PkVertex *v, u32 n, const u16 *index, u32 ni, u32 lo, u32 hi) { batch(s, NULL, n, v, index, ni, lo, hi); }
-static void rec_hw(const GsState *s, const HwMesh *m, const HwParams *p, const HwVertex *v, const u8 *f, const HwRef *r, int same, int fresh) {
-    u32 lo = m->alpha & 255, hi = m->alpha >> 8;
-    hw.m = m; hw.p = p; hw.v = v; hw.f = f; hw.paint = s->tme && (s->tex0 >> 35 & 3) == 1 ? 128 : -1;
-    if (hw.paint >= 0) lo = hi = 128;
-    /* chi scrive solo l'alfa segna i pixel per DATE, e ne conta solo il bit alto (FBA lo mette sempre): tutto o niente */
-    u32 mask = (u32)(s->frame >> 32);
-    if (!s->tme && mask & 0xff && mask & 0xff00 && mask & 0xff0000 && !(mask >> 24)) hw.paint = s->fba || lo >= 128 ? 255 : hi < 128 ? 0 : -1;
-    hw.r = r;
-    hw.skin = r && m->what & HW_SKIN; hw.move = r && m->what & HW_MOVE;
-    if (r && hw.paint >= 0) { if (hw.skin || hw.move) hw_loose(); hw.r = NULL; g_lots.painted++; }              /* il colore va cambiato: i vertici passano dal pacchetto */
-    if (same && hw_last.ok && pk && hw_last.pack == pack_no && hw_last.cmd + 1 == pk->ncmd && pk->ncmd + 1 < PK_CMDS && pk->nhv + 256 <= PK_HW && pk->nuni < PK_UNI && pk->nbone + BONES <= PK_BONES && hw.move == hw_last.moved && (!hw.move || !memcmp(g_move, hw_last.move, sizeof hw_last.move)) && pk->nindex + m->n * 3 <= PK_INDEX && lo >= hw_last.lo && hi <= hw_last.hi && hw_inside(hw_last.su, hw_last.sv, hw_last.in)) {
+static void rec_draw(const GsState *s, const GsVertex *v, u32 n) { hw_close(); batch(s, v, n, NULL, NULL, 0, 255, 0); }
+static void rec_mesh(const GsState *s, const PkVertex *v, u32 n, const u16 *index, u32 ni, u32 lo, u32 hi) { hw_close(); batch(s, NULL, n, v, index, ni, lo, hi); }
+/* Un lotto fermo. same: lo stato del GS è quello del lotto prima, e tra i due non è passato altro. */
+static void hw_put(const GsState *s, int kind, int same, u32 lo, u32 hi) {
+    const HwMesh *const m = hw.m;
+    hw.kind = kind; hw_ran = 0;
+    if (same && hw_last.ok && pk && hw_last.pack == pack_no && hw_last.cmd + 1 == pk->ncmd && pk->ncmd + 32 + (twice.on ? pk->ncmd + 32 - twice.first : 0) < PK_CMDS && pk->nuni < PK_UNI && pk->nbone + BONES <= PK_BONES
+        && pk->nindex + later.ni + m->n * 6 <= PK_INDEX && lo >= hw_last.lo && hi <= hw_last.hi && hw_inside(hw_last.su, hw_last.sv, hw_last.in)) {
         PkCmd *c = &pk->cmd[hw_last.cmd];
-        u8 kind = hw_kind(), cull = hw_cull();
-        if (fresh) hw_uniform();
-        hw_bones();
-        if (c->d.uni != hw_last.uni || c->d.hw != kind || c->d.cull != cull || c->d.bank != hw_bank() || (hw.skin && c->d.bone != hw_last.bone)) {
-            if (c->d.count) { c[1] = c[0]; c++; hw_last.cmd = pk->ncmd++; g_rec.draws++; }
-            c->d.first = pk->nindex; c->d.count = 0; c->d.uni = (u16)hw_last.uni; c->d.hw = kind; c->d.cull = cull; c->d.bank = hw_bank(); if (hw.skin) { c->d.bone = (u16)hw_last.bone; c->d.nbone = (u8)g_palette.n; }
+        const u8 cull = hw_cull(), bank = (u8)(hw.r->bank + 1);
+        hw_uniform(); hw_bones();
+        if (later.n && (later.n == LATER || later.c.d.uni != hw_last.uni || (kind != ZK_RIGID && later.c.d.bone != hw_last.bone))) {      /* le sagome in attesa vogliono le costanti di prima */
+            const PkCmd keep = *c;
+            hw_lines();
+            hw_last.ok = 1; hw_last.cmd = pk->ncmd++; g_rec.draws++;
+            c = &pk->cmd[hw_last.cmd]; *c = keep; c->d.first = pk->nindex; c->d.count = 0;
         }
+        if (c->d.uni != hw_last.uni || c->d.hw != kind || c->d.cull != cull || c->d.bank != bank || (kind != ZK_RIGID && c->d.bone != hw_last.bone)) {
+            if (c->d.count) { c[1] = c[0]; c++; hw_last.cmd = pk->ncmd++; g_rec.draws++; }
+            c->d.first = pk->nindex; c->d.count = 0; c->d.uni = (u16)hw_last.uni; c->d.hw = (u8)kind; c->d.cull = cull; c->d.bank = bank;
+        }
+        if (kind != ZK_RIGID) { c->d.bone = (u16)hw_last.bone; c->d.nbone = (u8)g_palette.n; }
         PART(0, 10, hw_append(c));
-    } else { hw_last.ok = 0; hw_lo = lo; hw_hi = hi; PART(0, 11, batch(s, NULL, m->n, NULL, NULL, 0, lo, hi)); }
+        hw_ran = 1;
+    } else { hw_close(); hw_last.ok = 0; hw_lo = lo; hw_hi = hi; PART(0, 11, batch(s, NULL, m->n, NULL, NULL, 0, lo, hi)); }
+}
+static void rec_hw(const GsState *s, const HwMesh *m, const HwParams *p, const HwVertex *v, const u8 *f, const HwRef *r, int same, int fresh) {
+    (void)v; (void)f; (void)fresh;
+    const int toon = (m->what & HW_TOON) != 0;
+    u32 lo = m->alpha & 255, hi = m->alpha >> 8;
+    if (toon) { if (lo > 128) lo = 128; if (hi < 128) hi = 128; }       /* la luce ha alfa 128, la sagoma la sua: vale per tutte e due */
+    hw.m = m; hw.p = p; hw.r = r; hw.kind = toon ? ZK_TOON : m->what & HW_SKIN ? ZK_SKIN : ZK_RIGID;
+    if (g_palette.nfresh && pk && hw_last.bone_pack == pack_no && hw_last.bone_ver == g_palette.ver)      /* le ossa in più entrano nella tavolozza già nel pacchetto */
+        for (u32 k = 0; k < g_palette.nfresh; k++) memcpy(pk->bone[hw_last.bone + g_palette.fresh[k]], g_palette.m[g_palette.fresh[k]], sizeof *pk->bone);
+    int paint = s->tme && (s->tex0 >> 35 & 3) == 1 ? 128 : -1;          /* DECAL */
+    if (paint >= 0) lo = hi = 128;
+    /* chi scrive solo l'alfa segna i pixel per DATE, e ne conta solo il bit alto (FBA lo mette sempre): tutto o niente */
+    const u32 mask = (u32)(s->frame >> 32);
+    if (!s->tme && mask & 0xff && mask & 0xff00 && mask & 0xff0000 && !(mask >> 24)) paint = s->fba || lo >= 128 ? 255 : hi < 128 ? 0 : -1;
+    if (paint >= 0) { hw_close(); hw_last.ok = 0; g_lots.painted++; hw_by_cpu(s, paint, lo, hi); return; }
+    hw_put(s, hw.kind, same, lo, hi);
+    if (toon && hw_ran) {
+        if (hw_last.ok && hw_last.calm && later.n < LATER) {
+            if (!later.n) later.c = pk->cmd[hw_last.cmd];
+            later.c.d.nbone = (u8)g_palette.n;
+            later.r[later.n].index = r->index; later.r[later.n].ni = r->ni; later.r[later.n++].bank = r->bank; later.ni += r->ni;
+        } else hw_put(s, ZK_LINE, 1, lo, hi);
+    }
     hw.m = NULL;
 }
 static void rec_frame(u64 pmode, u64 dispfb, u64 display, u64 bg) {
     u32 fbp = dispfb & 511, bw = dispfb >> 9 & 63;
+    hw_close();
     (void)pmode; (void)display; (void)bg;
     if (bw) show(target(fbp, bw, main_bw(bw) ? MAIN_H : 256, 1, (int)(dispfb >> 15 & 31)));
 }
 /* Il riquadro si ridisegna alla profondità 0 senza scrivere niente: passano solo i pixel dove non c'è nulla davanti al cielo. La GPU li conta. */
 static void rec_probe(const GsState *s, u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 w, u32 h) {
     (void)bp; (void)bw; (void)psm;
+    hw_close();
     int n = target(s->frame & 511, s->frame >> 16 & 63, MAIN_H, 0, (int)(s->frame >> 24 & 63));
     if (n < 0 || !main_bw(rts[n].bw) || !w || !h) return;
     need(6, 0, 1);

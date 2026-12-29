@@ -5,7 +5,7 @@
 #include "guest.h"
 
 enum { PK_GV = 16384 };
-enum { PK_CMDS = 4096, PK_VERTS = 65536, PK_INDEX = 196608, PK_TEXELS = 4 << 20 , TEX_SLOTS = 1024, RT_SLOTS = 8, POOL = 32, PK_HW = 65536, PK_UNI = 512, PK_BONES = 2048, PK_TAGS = 4096 };   /* POOL: composizioni piccole, bersagli da RT_SLOTS in su */
+enum { PK_CMDS = 4096, PK_VERTS = 65536, PK_INDEX = 196608, PK_TEXELS = 4 << 20 , TEX_SLOTS = 1024, RT_SLOTS = 8, POOL = 32, PK_HW = 65536, PK_UNI = 512, PK_BONES = 8192, PK_TAGS = 4096 };   /* POOL: composizioni piccole, bersagli da RT_SLOTS in su */
 enum { OP_DRAW, OP_TEXTURE, OP_TARGET, OP_FRAME };
 enum { TEX_NONE = 0xffff, TEX_RT = 0x8000 };                            /* TEX_RT | n: bersaglio n */
 enum { BL_OFF, BL_MIX, BL_ADD, BL_SUB, BL_ADD_DST, BL_MIX_DST, BL_ONE, BL_INV, BL_DATE_A, BL_DATE_B, BL_OVER };   /* DATE: due passate, l'alfa di destinazione diventa min(Ad, As), poi si mescola con quella e si azzera */

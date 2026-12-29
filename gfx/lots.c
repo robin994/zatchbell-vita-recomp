@@ -9,6 +9,7 @@
  * A ogni arrivo si rilegge una riga su otto, a turno, e sempre la prima: un pezzo cambiato torna a viaggiare in copia. Chi cambia spesso
  * viene segnato e non si guarda più. Tutto dal thread della VU, salvo g_lot_ready che la logica legge soltanto. */
 #include <stdatomic.h>
+#include <math.h>
 #include "runtime.h"
 #include "gfx.h"
 #include "vu.h"
@@ -177,6 +178,22 @@ const HwRef *lot_find(const LotSign *s) {
 }
 /* Se conviene convertirli adesso. Un lotto che cambia descrizione di continuo (il colore unico che pulsa) dopo un po' si lascia stare. */
 int lot_wants(u32 n) { return cur && chains == 1 && !g_no_banks && cur->redone < 24 && room(n); }
+int bank_alive(u32 b, u32 gen) { return bank[b].gen == gen; }
+/* Un lotto nel banco aperto, con i suoi indici. 0: per questa immagine non c'è posto. */
+int bank_put(const HwVertex *v, const HwSkin *skin, const u8 *f, u32 n, u32 alpha, HwRef *out, u32 *gen) {
+    if (!room(n)) return 0;
+    const u32 b = now_, at = bank[b].nv;
+    u16 *x = bank[b].index + bank[b].ni;
+    memcpy(bank[b].v + at, v, n * sizeof *v); memcpy(bank[b].flag + at, f, n);
+    if (skin) memcpy(bank[b].skin + at, skin, n * sizeof *skin);
+    float box[4] = { 9e9f, -9e9f, 9e9f, -9e9f };
+    for (u32 k = 0; k < n; k++) { box[0] = fminf(box[0], v[k].u); box[1] = fmaxf(box[1], v[k].u); box[2] = fminf(box[2], v[k].v); box[3] = fmaxf(box[3], v[k].v); }
+    *out = (HwRef){ bank[b].v + at, skin ? bank[b].skin + at : NULL, bank[b].flag + at, x, hw_strip(x, f, n, at), b, alpha, 0, { box[0], box[1], box[2], box[3] }, { 0 } };
+    *gen = bank[b].gen;
+    bank[b].nv += n; bank[b].ni += out->ni;
+    atomic_fetch_add(&g_bank_ver[b], 1);
+    return 1;
+}
 const HwRef *lot_keep(const LotSign *s, const HwVertex *v, const HwSkin *skin, u32 bones, const u8 *f, u32 n, u32 alpha) {
     const u32 b = now_, at = bank[b].nv;
     u16 *x = bank[b].index + bank[b].ni;

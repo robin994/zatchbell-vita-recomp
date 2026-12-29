@@ -288,6 +288,8 @@ static void report(void) {                                              /* ogni 
         MS(vu), MS(gs), MS(gl), ee / 10, ee % 10, MS(game_wait), g_rec.textures, g_gl.draws);
     static struct GlStats gg;
 #define GLMS(k) (u32)((g_gl.us[k] - gg.us[k]) / (f ? f : 1) / 1000), (u32)((g_gl.us[k] - gg.us[k]) / (f ? f : 1) / 100 % 10)
+    if (at && f) { static struct ZlotStats z0; const struct ZlotStats *const z = &g_zlots;
+        rt_log("lotti alla GPU a immagine %u (%u vertici), convertiti %u, cambiati %u, rifiutati %u, senza posto %u | costanti %u, ossa %u, tavolozze %u a immagine; disegni %u", (z->hits - z0.hits) / f, (z->verts - z0.verts) / f, z->built - z0.built, z->changed - z0.changed, z->refused - z0.refused, z->full - z0.full, (z->params - z0.params) / f, (z->bones - z0.bones) / f, (z->palettes - z0.palettes) / f, g_rec.draws); z0 = *z; }
     if (at) rt_log("mostrate %u immagini (%u,%u al secondo), %d a passo, stacchi %u", g_shown - shown0, (u32)((u64)(g_shown - shown0) * 10000000 / dt / 10), (u32)((u64)(g_shown - shown0) * 10000000 / dt % 10), g_smooth_steps, g_smoothed.cuts); shown0 = g_shown;
     if (at) rt_log("modelli interi: spediti %u (%u nodi), percorsi %u, elenchi %u, vecchi %u, letti dal vero %u, dal disco %u, rifiutati %u, azzerati %u", g_models.sent, g_models.nodes, g_models.walked, g_models.built, g_models.stale, g_models.live, g_models.forgot, g_models.refused, g_models.resets);
     { static struct ListStats l0; const u32 d = f ? f : 1; if (at) rt_log("liste a immagine: %u, nodi %u, KB %u, %u us", (g_list.runs - l0.runs) / d, (g_list.nodes - l0.nodes) / d, (u32)((g_list.bytes - l0.bytes) / d >> 10), (u32)((g_list.us - l0.us) / d)); if (at) rt_log("canale 2 a immagine: %u, KB %u, %u us (in tutto riferimenti %u, copiate %u)", (g_list.runs2 - l0.runs2) / d, (u32)((g_list.bytes2 - l0.bytes2) / d >> 10), (u32)((g_list.us2 - l0.us2) / d), g_refs3.refs, g_refs3.sent); l0 = g_list; }
@@ -537,6 +539,7 @@ static void read_script(const char *path) {
 #endif
         else if (!strcmp(line[k], "sospesi")) { extern int g_no_late; g_no_late = !atoi(v); }          /* vertici letti dal pacchetto invece che dalla memoria VU */
         else if (!strcmp(line[k], "vumano")) { extern int g_vu_hand; g_vu_hand = atoi(v); }          /* 0: la VU1 ricompilata invece di vu_zatch.c, per confronto */
+        else if (!strcmp(line[k], "gpu")) g_zlots_off = !atoi(v);            /* 0: anche i lotti fermi li trasforma la CPU (zlots.c) */
         else if (!strcmp(line[k], "pronti")) g_vu_ready = atoi(v);          /* 0: i vertici passano dal pacchetto GIF, com'era */
         else if (!strcmp(line[k], "vifnuovo")) { extern int g_vif_slow; const int j = atoi(v); g_vif_slow = !j; g_no_lots = j != 0; }      /* 0: la lettura VIF1 di prima, con le strade dei modelli fermi */
         else if (!strcmp(line[k], "disegno")) g_frame_mode = atoi(v);      /* 0 come l'originale, 1 automatico, N un disegno ogni N passi */

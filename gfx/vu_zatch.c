@@ -293,11 +293,15 @@ int vu_zatch(Vu *v, u32 pc, const u8 *lent, u32 got) {
     const u32 n = in->w[0] & 0x7fff;
     if (!n || n * each > 0x88 || top + 0x89 + 3 * n > 1024 || (in->w[0] >> 15) != 1 || in->w[1] >> 26 != 0xc || in->w[2] != 0x412) return 0;
     if (lent && got < 1 + n * each) return 0;
+    if (skin && !(v->vi[8] & 1) && (M[0x107].w[0] & 0xffff) != 0x8000) return 0;      /* tra una passata e l'altra il gioco manda un pacchetto vuoto */
+    if (lent && n >= 3 && (in->w[1] >> 14 & 1) && (in->w[1] >> 15 & 0x10f) == 0xc) {      /* un lotto fermo: lo trasforma la GPU */
+        const int toon = skin && !(v->vi[8] & 1);
+        if (zlot(M, lent, n, skin, toon, v->vi[11] != 0, skin ? &M[0x105] : &v->vf[19], skin ? &M[0x104] : &v->vf[20])) { g_gfx.kicks += toon ? 2 : 1; v->pc = skin ? 0x1b9 : 0x9c; return 1; }
+    }
     /* pronti: solo le strisce sfumate con ST che dicono da sé il loro PRIM; le altre dal pacchetto, che gs.c sa leggere in ogni forma */
     const int ready = g_vu_ready && g_gif_link.ready && n >= 3 && (in->w[1] >> 14 & 1) && (in->w[1] >> 15 & 0x10f) == 0xc;
     if (skin) {
         const int toon = !(v->vi[8] & 1);
-        if (toon && (M[0x107].w[0] & 0xffff) != 0x8000) return 0;       /* tra una passata e l'altra il gioco manda un pacchetto vuoto */
         (ready ? skinned_ready : skinned)(M, in, n, v->vi[11] != 0, toon); v->pc = 0x1b9;
     } else { (ready ? rigid_ready : rigid)(M, in, n, LD(v->vf[19]), LD(v->vf[20]), v->vi[11] != 0); v->pc = 0x9c; }
     return 1;

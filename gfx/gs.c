@@ -495,7 +495,12 @@ void gif_hw(const u8 *d) {
     memcpy(&m, d, sizeof m); d += sizeof m;
     int fresh = (m.what & HW_PARAMS) != 0;
     if (fresh) { memcpy(&par, d, sizeof par); d += sizeof par; }
-    if (m.what & HW_BONES) { memcpy(&g_palette.n, d, 4); memcpy(g_palette.m, d + 16, g_palette.n * sizeof g_palette.m[0]); d += 16 + g_palette.n * sizeof g_palette.m[0]; g_palette.ver++; }
+    g_palette.nfresh = 0;
+    if (m.what & HW_BONES) {                                             /* quante, se comincia una tavolozza nuova; poi per ognuna il posto e le righe */
+        u32 h[4]; memcpy(h, d, 16); d += 16;
+        if (h[1]) { g_palette.ver++; g_palette.n = 0; }
+        for (u32 k = 0; k < h[0]; k++, d += 64) { const u32 b = d[0]; memcpy(g_palette.m[b], d + 16, 48); g_palette.fresh[g_palette.nfresh++] = (u8)b; if (b >= g_palette.n) g_palette.n = b + 1; }
+    }
     if (m.what & HW_MOVE) { memcpy(g_move, d, sizeof g_move); d += sizeof g_move; }
     reg_write(0, m.prim);
     if ((prim & 0x108) != 8) { static int said; if (!said++) rt_log("GS: striscia per la GPU con PRIM %x: solo sfumate e con ST", prim); }      /* gli attributi veri sono in PRMODE: la VU non li sa */

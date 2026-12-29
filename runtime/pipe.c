@@ -387,7 +387,7 @@ static void vu_thread(void *u) {
             else if (type == M_PIECE) { u32 a[4]; memcpy(a, d, 16); PART(1, 48, lot_learn(g_stable_lo + a[0], d + 16, a[1])); vif1_feed(d + 16, a[1]); }
             else if (type == M_GIF3) PART(1, 58, copy_to_gs(M_GIF3, d, n));
             else if (type == M_IMAGE || type == M_NEW || type == M_BIND) { memcpy(ring_put(&to_gs, type, n), d, n); ring_lazy(&to_gs); }
-            else { if (type == M_VBLANK && n > 32) { lots_image(); g_model_image++; } memcpy(ring_put(&to_gs, type, n), d, n); ring_publish(&to_gs); }
+            else { if (type == M_VBLANK && n > 32) { lots_image(); zlots_image(); g_model_image++; } memcpy(ring_put(&to_gs, type, n), d, n); ring_publish(&to_gs); }
             ring_done(&to_vu, step);
             if (type == M_VBLANK) { u64 t = host_usec(); g_pipe.vu += t - t0 - (g_pipe.vu_wait_out - w0); t0 = t; w0 = g_pipe.vu_wait_out;
                 if (n > 32) { ImageTrace *r = trace_of(images++); if (r) r->vu = (u32)(g_pipe.vu - before); before = g_pipe.vu; } }   /* anche se l'anello non si svuota mai */
