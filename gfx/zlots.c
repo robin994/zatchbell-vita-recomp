@@ -189,7 +189,7 @@ void zlot_ahead(const u8 *p) {                                    /* il lotto ch
 }
 /* Una fila: lotti SURE uno dietro l'altro in memoria (etichetta DMA `cnt`, dati, etichetta...) che nel banco sono un tratto solo. Basta la scheda della
  * fila: si legge questa e si salta alla fine, senza passare per etichette e schede dei singoli lotti. Il controllo resta quello di prima: a ogni
- * immagine un lotto su quattro rilegge una riga, e in più la sua etichetta. */
+ * immagine un lotto su otto rilegge una riga, e in più la sua etichetta. */
 enum { ROWS = 1 << 12, STEPS = 1 << 16, ROW_MAX = 255 };
 typedef struct { u32 at; u16 slot, num; } Step;
 typedef struct { u32 at, end, steps, epoch, verts; u16 n, big; u8 kind, pad[7]; Lot all; } __attribute__((aligned(64))) Row;       /* at: l'etichetta del primo, più uno; all: un lotto finto grande come la fila */
@@ -226,6 +226,7 @@ static void row_learn(const Lot *l, const u8 *p, u32 num) {
     row_.verts += l->n; if (l->n > row_.big) row_.big = l->n;
     row_.end = at + num * 16 + 16;
 }
+void zrow_ahead(const u8 *t) { if (t >= g_stable_lo && t < g_stable_hi) { const Row *const r = &rows[row_home((u32)(t - g_stable_lo))]; __builtin_prefetch(r); __builtin_prefetch((const u8 *)r + 32); __builtin_prefetch((const u8 *)r + 64); } }
 /* La fila che comincia con l'etichetta t: quanti lotti, e in *size quanti byte. top: la più alta delle due metà della memoria VU. */
 u32 zlot_run(const Vu *v, u32 top, const u8 *t, u32 *size) {
     if (g_zlots_off || g_no_rows || t < g_stable_lo || t >= g_stable_hi) return 0;
@@ -237,7 +238,7 @@ u32 zlot_run(const Vu *v, u32 top, const u8 *t, u32 *size) {
     if (toon && (v->mem[0x107].w[0] & 0xffff) != 0x8000) return 0;
     __builtin_prefetch(g_stable_lo + r->end);
     const Step *const s = &steps[r->steps & (STEPS - 1)];
-    const u32 n = r->n, by = (s32)(alarm_ - images) > 0 ? 1 : 4, from = by == 1 ? 0 : (images - (at >> 4)) & 3, ph = phase_now();
+    const u32 n = r->n, by = (s32)(alarm_ - images) > 0 ? 1 : 8, from = by == 1 ? 0 : (images - (at >> 4)) & 7, ph = by == 1 ? phase_now() : images >> 3 & (PHASES - 1);      /* la riga avanza quando sono passati tutti */
     for (u32 k = from; k < n && k < from + 3 * by; k += by) { __builtin_prefetch(&lots[s[k].slot]); __builtin_prefetch((const u8 *)&lots[s[k].slot] + 32); __builtin_prefetch(g_stable_lo + s[k].at - 16); __builtin_prefetch(g_stable_lo + s[k].at + ph * 32); }
     for (u32 k = from; k < n; k += by) {
         if (k + 3 * by < n) { const Step *const a = &s[k + 3 * by]; __builtin_prefetch(&lots[a->slot]); __builtin_prefetch((const u8 *)&lots[a->slot] + 32); __builtin_prefetch(g_stable_lo + a->at - 16); __builtin_prefetch(g_stable_lo + a->at + ph * 32); }

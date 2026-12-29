@@ -246,7 +246,7 @@ void vif1_lot(const u8 *p, u32 n, u32 slot) {
 int g_vif_slow;
 static void put(u32 at, const u8 *d, u32 q) {
     if (at < 0x111) {                                                   /* costanti e ossa: il gioco rimanda quasi sempre le stesse */
-        if (at + q <= 0x111 && !memcmp(mem1[at].b, d, q * 16)) return;
+        if (at + q <= 0x111 && same_mem(mem1[at].b, d, q * 16)) return;
         if (at < 0x100) g_zlot_bone++;
         if (at + q > 0x100) g_zlot_const++;
     }
@@ -263,7 +263,7 @@ static void start(u32 pc) {
     if (lent.p) {
         if (!image1) image1 = vu_image(&vu1);
         vu1.top = (u16)vif.tops;
-        if (lent.at == vif.tops && vu_ready(&vu1, image1) && vu_zatch(&vu1, pc, lent.p, lent.n)) {
+        if (lent.at == vif.tops && vu_ready(&vu1, image1) && ({ int r_; PART(1, 36, r_ = vu_zatch(&vu1, pc, lent.p, lent.n)); r_; })) {
             lent.p = NULL;
             lot_runs++; g_gfx.mscal++; g_vu_static++;
             vu1.itop = (u16)vif.itops;
@@ -353,7 +353,7 @@ static int same16(const u8 *a, const u8 *b, u32 n) {
 int vif1_tile(const u8 *head, const u8 *texel, const u8 *place) {
     u32 a[4], b[4]; memcpy(a, place + 64, 16); memcpy(b, place + 96, 16);
     const u8 *const f = tiles_.first;
-    if (tiles_.on && tiles_.n < TILES && !((a[0] | a[1] | b[0] | b[1]) >> 16) && !memcmp(a + 2, f + 232, 8) && !memcmp(b + 2, f + 264, 8)
+    if (tiles_.on && tiles_.n < TILES && !((a[0] | a[1] | b[0] | b[1]) >> 16) && same_mem(a + 2, f + 232, 8) && same_mem(b + 2, f + 264, 8)
         && same16(place, f + 160, 4) && same16(place + 80, f + 240, 1) && (head == tiles_.head || same16(head, f, 6))) {
         u8 *const o = tiles_.more[tiles_.n++]; const u32 at[4] = { a[0], a[1], b[0], b[1] };
         for (int k = 0; k < 64; k += 16) vst1q_u8(o + k, vld1q_u8(texel + k));
@@ -396,7 +396,7 @@ static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
         if (t[0] || t[1] || (t[2] && t[2] != 0x11000000) || t[3] != 0x50000003 || t[4] != 0x8001 || t[5] != 0x20000000 || t[6] != 0xe6) return 0;
         u32 r[8]; memcpy(r, d + 32, 32);                                /* TEX0; CLAMP con il suo indirizzo, 8 */
         if (r[6] != 8) return 0;
-        if (!(same_.ok & 4) || memcmp(same_.card, r, 32)) { g_gif_link.feed(2, d + 16, 3); same_.ok |= 4; memcpy(same_.card, r, 32); }
+        if (!(same_.ok & 4) || !same_mem(same_.card, r, 32)) { g_gif_link.feed(2, d + 16, 3); same_.ok |= 4; memcpy(same_.card, r, 32); }
         feed_zatch(d + 64, 32);
         return 1;
     }

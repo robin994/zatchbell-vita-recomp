@@ -152,6 +152,12 @@ static const u8 *moved(u32 a, u32 size, const Moving *mv, u32 nmv, const u8 *liv
     return live;
 }
 /* Testi e quadranti: file di tessere 2D, tre etichette (stato, texel, rettangolo) in 160 byte sempre uguali. Quante se ne sono fatte. */
+#ifdef PARTS
+#define SECT(k, code) do { u32 o_ = g_section[1]; g_section[1] = (k); code; __asm__ volatile("" ::: "memory"); g_section[1] = o_; } while (0)
+extern volatile u32 g_section[2];
+#else
+#define SECT(k, code) do { code; } while (0)
+#endif
 static u32 tile_row(u32 tadr, const u8 *t, const Moving *mv, u32 nmv) {
     u32 n = 0, w[12];
     if (t != g_ram + tadr || !vif1_tiles_ok()) return 0;
@@ -175,7 +181,7 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         if (!t) return;
         t = moved(tadr, 16, mv, nmv, t);
         u32 tag, addr, qwc, id;
-        memcpy(&tag, t, 4); memcpy(&addr, t + 4, 4);
+        SECT(31, (memcpy(&tag, t, 4), memcpy(&addr, t + 4, 4)));
         qwc = tag & 0xffff; id = tag >> 28 & 7;
         const int away = id == 0 || id == 3 || id == 4;
         const u8 *d = away ? dma_ptr(addr, qwc * 16) : t + 16;
@@ -183,11 +189,17 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         if (away) d = moved(addr, qwc * 16, mv, nmv, d);
         else if (qwc && tadr - MOVING_LO < MOVING_HI - MOVING_LO) t = moved(tadr, 16 + qwc * 16, mv, nmv, dma_ptr(tadr, 16)), d = t + 16;      /* tag e dati dalla stessa parte */
         if (id == 1 && pair && tags && qwc) { const u32 skip = vif1_run(t); if (skip) { tadr += skip; continue; } }
-        if (id == 3 && qwc == 6 && pair && tags) { const u32 k = tile_row(tadr, t, mv, nmv); if (k) { tadr += k * 160; continue; } }
+        if (id == 3 && qwc == 6 && pair && tags) { u32 k; SECT(30, k = tile_row(tadr, t, mv, nmv)); if (k) { tadr += k * 160; continue; } }
         /* il prossimo nodo, mentre si lavora su questo */
         extern int g_ahead;                                     /* gfx/unpack.c */
         if (!g_ahead) { }
         else if (id == 5) { __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1))); __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1)) + 32); __builtin_prefetch(t + 16); __builtin_prefetch(t + 48); }
+        else if (id == 1 && qwc < 9 && pair) {                               /* le costanti fra un modello e l'altro: etichette in fila, si legge più avanti; e se la prossima è una chiamata, dove porta */
+            const u8 *const x = t + 16 + qwc * 16;
+            __builtin_prefetch(x + 128); __builtin_prefetch(x + 160);
+            u32 w[2]; SECT(32, memcpy(w, x, 8));
+            if (w[0] >> 28 == 5 && w[1] < RAM_SIZE - 64) { __builtin_prefetch(g_ram + w[1]); __builtin_prefetch(g_ram + w[1] + 32); zrow_ahead(g_ram + w[1]); zrow_ahead(g_ram + w[1] + 16); }
+        }
         else if (id == 1) { __builtin_prefetch(t + 16 + qwc * 16); if (pair) zlot_ahead(t + 32 + qwc * 16); if (qwc < 9) __builtin_prefetch(t + 48 + qwc * 16); }     /* un lotto in fila: i dati del prossimo cominciano dopo la sua etichetta */
         else if (id == 3 && pair) {                                         /* lotti in fila: le etichette sono contigue, si guarda due più in là */
             __builtin_prefetch(t + 64);
@@ -196,8 +208,8 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         else if (id == 3) { __builtin_prefetch(t + 32); __builtin_prefetch(d); }
         /* dopo il tag i dati seguono di solito in memoria: un pezzo solo */
         if (!tags) { if (qwc) feed(u, d, qwc * 16); }                        /* CNK: TTE spento, i codici stanno nei dati */
-        else if (!qwc && pair && !memcmp(t + 8, "\0\0\0\0\0\0\0", 8)) { }             /* due NOP */
-        else if (qwc && pair && pair(t + 8, d, qwc * 16)) { }
+        else if (!qwc && pair && !(((const u32 *)(const void *)t)[2] | ((const u32 *)(const void *)t)[3])) { }             /* due NOP */
+        else if (qwc && pair && ({ int r_; SECT(33, r_ = pair(t + 8, d, qwc * 16)); r_; })) { }
         else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
         if (tag >> 31 && tadr_tie) return;                                   /* irq + tie */
         switch (id) {

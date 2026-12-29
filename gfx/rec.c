@@ -513,7 +513,7 @@ static void add_draw(const PkCmd *d) {
         if (p->op == OP_DRAW && p->d.first + p->d.count == d->d.first) {
             PkCmd q = *d;
             q.d.first = p->d.first; q.d.count = p->d.count;
-            if (!memcmp(&q, p, sizeof q)) { p->d.count += d->d.count; g_rec.merged++; return; }
+            if (same_mem(&q, p, sizeof q)) { p->d.count += d->d.count; g_rec.merged++; return; }
         }
     }
     pk->cmd[pk->ncmd++] = *d;
@@ -556,7 +556,7 @@ static void hw_bones(void) {
     hw_last.bone = pk->nbone; pk->nbone += BONES; hw_last.bone_pack = pack_no; hw_last.bone_ver = g_palette.ver;      /* posto per tutte: le altre arrivano dopo */
 }
 static void hw_uniform(void) {
-    if (hw_last.uni_pack == pack_no && !memcmp(&pk->uni[hw_last.uni], hw.p, sizeof *hw.p)) return;
+    if (hw_last.uni_pack == pack_no && same_mem(&pk->uni[hw_last.uni], hw.p, sizeof *hw.p)) return;
     pk->uni[pk->nuni] = *hw.p; hw_last.uni = pk->nuni++; hw_last.uni_pack = pack_no;
 }
 /* Copia che legge in anticipo: la memoria della GPU non passa dalla cache, l'attesa è tutta in lettura. */

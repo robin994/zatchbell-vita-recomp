@@ -157,6 +157,18 @@ void gif_ready(const u8 *d, u32 n);
 extern int g_vu_ready;                                           /* 0: la VU scrive i pacchetti GIF di prima */
 /* open, done: facoltativi, più pacchetti già in fila, scritti dove li legge il GS */
 /* Una tessera 2D da 8x8 a 8 bit: intestazione del trasferimento (96 byte), pixel (64) e sprite (112), in un messaggio solo. */
+/* Confronto di pochi byte: la memcmp della libreria va a parole di quattro, e qui se ne fanno migliaia a immagine. */
+#include <arm_neon.h>
+INL int same_mem(const void *a, const void *b, u32 n) {
+    const u8 *p = (const u8 *)a, *q = (const u8 *)b;
+    uint8x16_t d = vdupq_n_u8(0);
+    for (; n >= 16; n -= 16, p += 16, q += 16) d = vorrq_u8(d, veorq_u8(vld1q_u8(p), vld1q_u8(q)));
+    u32 e = 0;
+    for (; n >= 4; n -= 4, p += 4, q += 4) { u32 x, y; memcpy(&x, p, 4); memcpy(&y, q, 4); e |= x ^ y; }
+    for (; n; n--, p++, q++) e |= (u32)(*p ^ *q);
+    const uint32x2_t h = vreinterpret_u32_u8(vorr_u8(vget_low_u8(d), vget_high_u8(d)));
+    return !(e | vget_lane_u32(h, 0) | vget_lane_u32(h, 1));
+}
 enum { TILE = 272, TILE_MORE = 80 };                             /* TILE_MORE: ogni tessera dopo la prima di una fila: 64 texel e i due angoli */
 extern void (*g_tiles_sink)(const u8 *first, const u8 *more, u32 n);
 void gif_tiles(const u8 *d, u32 n);

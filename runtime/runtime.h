@@ -136,5 +136,6 @@ void gfx_chain_wait(void);                               /* finché non ha finit
 void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const u8 *d, u32 n), int (*pair)(const u8 *code, const u8 *d, u32 n), void *u);      /* pair: può prendersi un'etichetta e i suoi dati in un colpo solo */
 int vif1_tiles_ok(void); int vif1_tile(const u8 *head, const u8 *texel, const u8 *place);      /* gfx/vif.c: una tessera 2D dalle sue tre etichette */
 u32 vif1_run(const u8 *t);                              /* gfx/vif.c: una fila di lotti conosciuti in un colpo; quanti byte di lista saltare */
+void zrow_ahead(const u8 *t);
 void zlot_ahead(const u8 *p);                            /* gfx/zlots.c */
 void gfx_vblank(void);
