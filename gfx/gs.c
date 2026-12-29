@@ -442,6 +442,7 @@ static u32 mesh(u32 p, const u8 *d, u32 loops) {
     g_gfx.fast += n;
     return n;
 }
+static int tile_owed;                                         /* gif_tile: l'ultima tessera manca dalla memoria grafica */
 /* I lotti pronti di vu_zatch.c: gli stessi passi di mesh(), ma i vertici si copiano soltanto, tolto il centro. */
 static void ready_loose(GsVertex *v, const PkVertex *p, u64 off) {
     const float q = p->w ? 1 / p->w : 1;
@@ -484,11 +485,13 @@ static void ready_one(const ReadyMesh *m, const PkVertex *v) {
     g_gfx.fast += n;
 }
 void gif_ready(const u8 *d, u32 n) {
+    if (UNLIKELY(tile_owed)) gs_tile_out();
     path[1].nloop = 0;
     for (u32 at = 0; at < n;) { ReadyMesh m; memcpy(&m, d + at, sizeof m); ready_one(&m, (const PkVertex *)(const void *)(d + at + sizeof m)); at += (u32)sizeof m + m.n * (u32)sizeof(PkVertex); }
 }
 HwPalette g_palette; float g_move[8];
 void gif_hw(const u8 *d) {
+    if (UNLIKELY(tile_owed)) gs_tile_out();
     static HwParams par;
     static u64 off0;
     HwMesh m;
@@ -568,6 +571,40 @@ static int quad(u32 p, const u8 *d, int list) {
     return 1;
 }
 /* Consuma una quadword (o un tratto di immagine); ritorna quante ne ha usate. */
+static u32 step(u32 p, const u8 *d, u32 qwc);
+/* Testi, nomi e cifre sono centinaia di tessere a immagine, caricate una dopo l'altra nello stesso posto: nella memoria grafica serve solo l'ultima. */
+const u8 *g_tile; u32 g_tile_bp;
+static u8 tile_now[TILE] __attribute__((aligned(16)));
+void gs_tile_out(void) {
+    if (!tile_owed) return;
+    tile_owed = 0; g_tile = NULL;
+    const u32 bw = tile_now[16 + 6] & 63;
+    gsmem_write_row(g_tile_bp, bw, T8, 0, 0, tile_now + 96, 8);
+    for (int y = 1; y < 8; y++) gsmem_write_row(g_tile_bp, bw, T8, 0, y, tile_now + 96 + y * 8, 8);
+    if (g_backend->vram_write) g_backend->vram_write(g_tile_bp, g_tile_bp + 31);
+}
+int gif_tile(const u8 *d, u32 qwc) {
+    static u8 head[96]; static int good;
+    if (qwc != TILE / 16 || !g_backend->hw || path[2].nloop) return 0;
+    if (memcmp(head, d, 96)) {
+        u64 b, pos, reg, dir; memcpy(&b, d + 16, 8); memcpy(&pos, d + 32, 8); memcpy(&reg, d + 48, 8); memcpy(&dir, d + 64, 8);
+        const u32 w[3] = { d[24], d[40], d[56] };
+        memcpy(head, d, 96);
+        good = w[0] == 0x50 && w[1] == 0x51 && w[2] == 0x52 && d[72] == 0x53 && (b >> 56 & 63) == T8 && !(pos >> 32) && reg == (8ull << 32 | 8) && !(dir & 3);
+    }
+    if (!good) return 0;
+    gs_flush();
+    memcpy(tile_now, d, 160);
+    u64 b; memcpy(&b, d + 16, 8);
+    if (tile_owed && g_tile_bp != (u32)(b >> 32 & 0x3fff)) gs_tile_out();
+    memcpy(&R[0x50], d + 16, 8); memcpy(&R[0x51], d + 32, 8); memcpy(&R[0x52], d + 48, 8); memcpy(&R[0x53], d + 64, 8);
+    g_tile_bp = (u32)(b >> 32 & 0x3fff); tile_owed = 1; g_vram_ver++; g_gfx.uploads++;
+    g_tile = tile_now + 96;
+    for (u32 q = 0; q < 7;) q += step(2, d + 160 + q * 16, 7 - q);
+    gs_flush();
+    g_tile = NULL;
+    return 1;
+}
 static u32 step(u32 p, const u8 *d, u32 qwc) {
     if (!path[p].nloop) {
         u64 t, regs;
@@ -613,10 +650,13 @@ static u32 step(u32 p, const u8 *d, u32 qwc) {
     }
 }
 void gif_feed(int p, const u8 *d, u32 qwc) {
+    if (qwc == TILE / 16 && gif_tile(d, qwc)) return;
+    if (UNLIKELY(tile_owed)) { gs_flush(); gs_tile_out(); }
     while (qwc) { u32 n = step((u32)p, d, qwc); d += 16 * n; qwc -= n; }
 }
 /* Un'immagine intera arrivata per riferimento. */
 void gif_image(int p, struct Blob *b) {
+    if (UNLIKELY(tile_owed)) gs_tile_out();
     u32 n; const u8 *d = image_data(b, &n);
     if (path[p].nloop >= n / 16) {
         trx_known = b; trx_data(d, n); trx_known = NULL;
@@ -645,12 +685,13 @@ u32 gif_packet_size(const v128 *mem, u32 a, u32 mask) {
     return n > mask + 1 ? mask + 1 : n;
 }
 void gif_packet(const u8 *d, u32 qwc) {
+    if (UNLIKELY(tile_owed)) gs_tile_out();
     path[1].nloop = 0;
     while (qwc) { u32 n = step(1, d, qwc); d += 16 * n; qwc -= n; }
     path[1].nloop = 0;
 }
 void gs_reset(void) { gsmem_init(); R[0x1a] = 1; R[0x46] = 1; st_dirty = 1; }
 void gs_frame(u64 pmode, u64 dispfb, u64 display, u64 bg) {
-    gs_flush();
+    gs_flush(); gs_tile_out();
     if (g_backend->frame) g_backend->frame(pmode, dispfb, display, bg);
 }

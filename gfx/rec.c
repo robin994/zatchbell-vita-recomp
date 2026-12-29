@@ -150,7 +150,8 @@ typedef struct { u32 page; float ou, ov; u32 amax; } Spot;
 static int atlas(const GsState *s, u32 psm, int x0, int y0, int w, int h, Spot *o) {
     static u8 px[64 * 64 + 8];
     const u64 ph = palette(s, psm, 0);
-    gsmem_region(s->tex0 & 0x3fff, s->tex0 >> 14 & 63, (int)psm, x0, y0, w, h, px);
+    if (g_tile && psm == T8 && (s->tex0 & 0x3fff) == g_tile_bp && x0 >= 0 && y0 >= 0 && x0 + w <= 8 && y0 + h <= 8) for (int y = 0; y < h; y++) memcpy(px + y * w, g_tile + (y0 + y) * 8 + x0, (size_t)w);
+    else { gs_tile_out(); gsmem_region(s->tex0 & 0x3fff, s->tex0 >> 14 & 63, (int)psm, x0, y0, w, h, px); }
     u64 key = ph ^ (u64)(w | h << 8 | psm << 16) * 0x9e3779b97f4a7c15ull;
     const u32 n = (u32)(w * h);
     for (u32 k = n; k & 7; k++) px[k] = 0;
@@ -723,7 +724,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
                 placed = 1; d.d.tex = (u16)(TEX_SLOTS + spot.page); d.d.wrap = 3; tmin = 0; tmax = spot.amax > 128 ? 255 : 128; src = 0;
             }
         }
-        if (src < 0) { u32 k = texture(s); d.d.tex = (u16)k; tmin = texs[k].amin; tmax = texs[k].amax; veil = texs[k].half; }
+        if (src < 0) { gs_tile_out(); u32 k = texture(s); d.d.tex = (u16)k; tmin = texs[k].amin; tmax = texs[k].amax; veil = texs[k].half; }
         if (!(s->tex0 >> 34 & 1)) { tmin = tmax = 128; d.d.flat = !d.d.pm && !d.d.lut; }
     }
     /* Quanto può valere l'alfa che esce */

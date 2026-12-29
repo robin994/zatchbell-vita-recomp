@@ -193,7 +193,8 @@ extern void (*g_vu_probe)(const Vu *, u32);
 static int held_on;                                                    /* il pezzo resta dov'è fino a vif1_release: un lotto in prestito può aspettare il suo avvio nel pezzo dopo */
 static void lent_write(void);
 void vif1_feed_held(const u8 *d, u32 n) { held_on = 1; feed(d, n); held_on = 0; }
-void vif1_release(void) { lent_write(); vu_settle_all(); }
+static void tile_out(void);
+void vif1_release(void) { tile_out(); lent_write(); vu_settle_all(); }
 void vif1_feed(const u8 *d, u32 n) {
     g_lots.loose++; g_lots.bytes += n;
     PART(1, 52, feed(d, n));
@@ -331,6 +332,9 @@ static void feed_zatch(const u8 *d, u32 n) {
 /* Lo stato del GS che il gioco ripete a ogni pezzo di modello: colore della nebbia, mescolanza e scheda del materiale (TEX0 e CLAMP). Vale finché per il
  * GIF non passa altro (feed_zatch lo azzera a ogni DIRECT, run_chain a ogni lista). */
 void vif1_forget(void) { same_.ok = 0; }
+/* Una tessera 2D arriva in tre pezzi: si mandano insieme (gif_tile). Se la terna si interrompe, i pezzi partono com'erano. */
+static u8 tile_[TILE] __attribute__((aligned(16))); static u32 tile_n;
+static void tile_out(void) { const u32 n = tile_n; tile_n = 0; if (n) { same_.ok = 0; g_gif_link.feed(2, tile_, n / 16); } }
 static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
     if (w0 && w0 != 0x11000000) return 0;
     const u32 c = w1 >> 24, imm = w1 & 0xffff, num = w1 >> 16 & 255;
@@ -343,6 +347,12 @@ static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
         if (same_.ok & 1u << k && same_.v[k][0] == t[4] && same_.v[k][1] == t[5]) return 1;
         g_gif_link.feed(2, d, 2); same_.ok |= 1u << k; same_.v[k][0] = t[4]; same_.v[k][1] = t[5];
         return 1;
+    }
+    if (w1 == 0x50000006 && n == 96 && !tile_n) { memcpy(t, d, 16); if (t[0] != 4 || t[1] != 0x10000000 || t[2] != 14) return 0; memcpy(t, d + 80, 16); if (t[0] != 0x8004 || t[1] != 0x08000000) return 0; memcpy(tile_, d, 96); tile_n = 96; return 1; }
+    if (w1 == 0x50000004 && n == 64 && tile_n == 96) { memcpy(tile_ + 96, d, 64); tile_n = 160; return 1; }
+    if (w1 == 0x50000007 && n == 112 && tile_n == 160) {
+        memcpy(t, d, 16);
+        if (t[0] == 0x8001 && t[1] == 0x60ab4000) { memcpy(tile_ + 160, d, 112); tile_n = 0; same_.ok = 0; g_gif_link.feed(2, tile_, TILE / 16); return 1; }
     }
     if (!w1 && n == 96) {
         memcpy(t, d, 32);
@@ -360,6 +370,7 @@ int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     u32 w[2]; memcpy(w, code, 8);
     const u32 num = w[1] >> 16 & 255;
     if (!g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
+    if (UNLIKELY(tile_n) && w[1] >> 24 != 0x50) tile_out();
     if ((w[1] & 0xff00ffff) != 0x6c008000) return !(carry_n | direct_left | open_left | whole_) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same && again(w[0], w[1], d, n);
     if (w[0] || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
     if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !zlot_fast(&vu1, vif.tops, d, num)) return 0;
@@ -369,6 +380,7 @@ int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     return 1;
 }
 static void feed(const u8 *d, u32 n) {
+    if (UNLIKELY(tile_n)) tile_out();
     if (g_no_lots && !g_lot_on && !g_vif_slow && !g_vu_slow && !g_unpack_slow) { feed_zatch(d, n); return; }
     while (n) {
         if (direct_left && !carry_n) {
