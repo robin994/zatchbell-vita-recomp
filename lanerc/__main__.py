@@ -42,6 +42,7 @@ def build(elf_path, out, config=None, aggressive=True, per_file=90, safepoints=T
     em = Emitter(prog, lanes, safepoints)
     em.cut = {int(k, 16) for k in cfg.get("cut", [])}          # blocchi oltre i quali una funzione disegna e basta: nei passi senza immagine ci si ferma
     em.ahead = {int(k, 16): v for k, v in cfg.get("ahead", {}).items()}   # blocchi che aprono il nodo di una lista: [registro, posto del puntatore al prossimo, byte]
+    em.shift = {int(k, 16): v for k, v in cfg.get("shift", {}).items()}     # somme (ADDIU, ADDU) che coi testi inglesi valgono tanto di più: le posizioni dell'eseguibile americano
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     made = set()

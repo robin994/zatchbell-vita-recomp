@@ -102,3 +102,35 @@ void zatch_text(Ctx *c) {
     }
     c->r[2].d[0] = o;
 }
+
+/* Le frasi fatte di tre immagini (inizio, nome, fine), che l'inglese mette in un altro ordine: di quanto si sposta ciascuna, come nell'eseguibile americano. */
+void o_0021e650(Ctx *c); void o_0021e778(Ctx *c); void o_00220e48(Ctx *c); void o_00221310(Ctx *c);
+static u32 unlock;                                                       /* le immagini del messaggio 7 dell'arcade mentre lo si disegna */
+static s32 piece[3]; static int pieces = 3;                              /* il pezzo in arrivo del messaggio della storia; 3 = nessuno */
+static void unlock_draw(Ctx *c, void (*f)(Ctx *)) {
+    const u32 m = R32A(c->r[4].w[0] + 68);
+    if (LANG_DX(1) && R32A(m + 44) == 7) unlock = R32A(m + 24);
+    f(c);
+    unlock = 0;
+}
+void zatch_unlock_a(Ctx *c) { unlock_draw(c, o_0021e650); }
+void zatch_unlock_b(Ctx *c) { unlock_draw(c, o_0021e778); }
+void zatch_message(Ctx *c) {                                             /* immagini, messaggio, x, y, tempo */
+    const u32 id = c->r[5].w[0];
+    s32 a = 0, b = 0, z = 0;
+    if (id == 14) a = -40;
+    else if (id - 18 < 20) { const s32 w = (s32)R32A(0x2d0000 - 432 + 4 * R32A(0x2d0000 - 584 + 4 * id)); a = 176 + 2 * w; b = 30; z = -a; }
+    else if (id - 38 < 20) { const s32 w = (s32)R32A(0x2d0000 - 432 + 4 * R32A(0x2d0000 - 664 + 4 * id)); a = 177 + 2 * w; b = 8; z = -198 - 2 * w; }      /* rovesciato anche nell'americano */
+    else if (id - 58 < 40) b = z = 8;
+    else if (id - 98 < 59) { b = -120; z = -100; }
+    if (LANG_DX(1)) { piece[0] = a; piece[1] = b; piece[2] = z; pieces = 0; }
+    o_00220e48(c);
+    pieces = 3;
+}
+void zatch_sprite(Ctx *c) {                                              /* immagini, quale, x, y, colore */
+    s32 dx = 0;
+    if (pieces < 3) dx = piece[pieces++];
+    else if (unlock && c->r[4].w[0] == unlock) dx = c->r[5].w[0] == 2 ? 80 : c->r[5].w[0] == 10 ? -80 : 0;
+    if (dx) c->r[6].d[0] = (u64)(s64)((s32)c->r[6].w[0] + dx);
+    o_00221310(c);
+}

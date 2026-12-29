@@ -27,6 +27,7 @@ class Emitter:
     def __init__(self, prog, lanes, safepoints=True):
         self.p, self.a, self.safe = prog, lanes, safepoints
         self.vlive, self.vedge = vlive.solve(lanes.info)
+        self.shift = {}
         self.stats = {"steps": 0, "dead": 0, "w32": 0, "w64": 0, "saved": 0, "idle": 0}
 
     # -- letture ---------------------------------------------------------------
@@ -150,6 +151,11 @@ class Emitter:
         o, rs, rt, rd, sa = i.op, i.rs, i.rt, i.rd, i.sa
         lo, up, v64 = self.lo, self.up, self.v64
         A = self.addr(i)
+        if i.pc in self.shift:                                  # posizione che cambia coi testi inglesi
+            if o not in ("ADDIU", "ADDU"):
+                raise SystemExit(f"shift su {o} a {i.pc:x}")
+            e = f"{lo(rs)}+{lo(rt)}" if o == "ADDU" else A if rs else hexs(i.imm)
+            return self.set32(rd if o == "ADDU" else rt, f"{e}+LANG_DX({self.shift[i.pc]})", live)
         if o in ("SYNC", "PREF", "CACHE", "VNOP", "VWAITQ", "TLBWI", "TLBWR", "TLBP", "TLBR"):
             return ""
         if o in ("ADDIU", "ADDI"):

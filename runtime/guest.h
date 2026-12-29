@@ -18,6 +18,8 @@ typedef int64_t s64;
 #define LIKELY(x) __builtin_expect(!!(x), 1)
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 #define INL static inline __attribute__((always_inline, unused))
+extern int g_lang_text, g_lang_ready;
+#define LANG_DX(n) (UNLIKELY(g_lang_text & g_lang_ready) ? (u32)(n) : 0u)       /* spostamento dei testi inglesi rispetto ai giapponesi */
 #define COLD __attribute__((cold, noinline))
 
 typedef union v128 {

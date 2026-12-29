@@ -303,7 +303,7 @@ static u32 wide(u32 at, const char *s, size_t n) {                         /* AS
 static u32 *guest_word(u32 a) { return (u32 *)(void *)(g_ram + a); }
 static const u32 word_at[6] = { SLOTS, SLOTS + 4, WORDS, WORDS + 4, WORDS + 8, WORDS + 12 };
 static void card_setup(void) {
-    static const char *const words[6] = { "MEMORY CARD slot 1", "MEMORY CARD slot 2", NULL, "        Yes   No", "     Retry     Cancel", "     Retry     Cancel" };
+    static const char *const words[6] = { "MEMORY CARD slot 1", "MEMORY CARD slot 2", "        OK: button", "        Yes   No", "     Retry     Cancel", "     Retry     Cancel" };
     u32 at = STRINGS;
     for (int k = 0; k < 6; k++) {
         card_words[0][k] = card_words[1][k] = *guest_word(word_at[k]);
