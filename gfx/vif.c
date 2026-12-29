@@ -1,0 +1,338 @@
+/* vif.c: il VIF1. I comandi possono essere spezzati tra un pacchetto DMA e l'altro:
+ * quello che non basta resta in `carry`. */
+#include "runtime.h"
+#include "gfx.h"
+#include "vu.h"
+#include "vif.h"
+#include "lots.h"
+#include <arm_neon.h>
+
+static v128 mem1[1024];
+static u32 code1[2048 * 2];
+static Vu vu1;
+static Vif vif;
+static u8 carry[1 << 16];
+static u32 carry_n, direct_left;
+static u32 open_left, open_at;                                          /* quadword che mancano all'UNPACK aperto, e dove vanno */
+static struct { const u8 *p; u32 at, n; } lent;                         /* un lotto che resta nel pacchetto (feed_zatch) */
+struct GfxStats g_gfx;
+GifLink g_gif_link = { gif_feed, gif_kick, NULL, NULL, NULL };
+static const struct VuImage *image1;
+void vu_kernels_forget(u32 lo, u32 n);
+int g_vu_slow;                                   /* solo interprete */
+
+/* XGKICK_GS non fa scrivere i pezzi in sospeso: qui si scrivono solo quelli che il pacchetto legge davvero. */
+static void settle_packet(u32 a) {
+    for (u32 n = 0; n < 1024 && g_vu_late_n;) {
+        const u32 at = (a + n) & 1023;
+        vu_settle_hit(at, 1);
+        const v128 *t = &mem1[at];
+        const u32 loops = t->w[0] & 0x7fff, regs = t->w[1] >> 28 ? t->w[1] >> 28 : 16, flg = t->w[1] >> 26 & 3;
+        const u32 q = flg == 0 ? loops * regs : flg == 1 ? (loops * regs + 1) / 2 : loops;
+        if (at + 1 + q > 1024) vu_settle_all(); else if (q) vu_settle_hit(at + 1, q);
+        n += 1 + q;
+        if (t->w[0] >> 15 & 1) break;
+    }
+}
+static void kick(Vu *v, u32 a) { (void)v; if (g_vu_late_n) settle_packet(a); g_gfx.kicks++; g_gif_link.kick(mem1, a, 1023); }
+void vif1_reset(void) {
+    memset(&vif, 0, sizeof vif);
+    vif.cl = vif.wl = 1; vif.late = 1; memset(g_vu_late, 0, sizeof g_vu_late); g_vu_late_n = 0;
+    vu1.mem = mem1; vu1.mem_mask = 1023; vu1.code = code1; vu1.code_mask = 2047; vu1.kick = kick;
+}
+/* ---- la strada breve dei lotti fermi (lots.c) ---- */
+u32 g_held_n, g_held_lo, g_held_hi;
+static u32 ctx_ver;                                         /* cambia con tutto ciò che non sta nel posto del lotto */
+enum { PRO = 18 };
+static struct { u32 at[PRO], w[PRO][3], n, sum; } pro;       /* le etichette delle strisce, arrivate prima del lotto: si scrivono se serve */
+enum { HELD = 12 };
+typedef struct { const u8 *p; u32 n, at, end, npro, pat[PRO], pw[PRO][3]; } Held;
+static Held held[HELD];                                     /* dal più vecchio; sopra uno lungo possono arrivarne di più corti */
+static u32 lot_hi, lot_runs; static int lot_simple;
+static void pro_flush(void) {
+    const u32 n = pro.n;
+    pro.n = pro.sum = 0;
+    for (u32 k = 0; k < n; k++) { const u32 at = (vif.tops + pro.at[k]) & 1023; vu_late_write(at, 1, 0); mem1[at] = (v128){ .w = { pro.w[k][0], pro.w[k][1], pro.w[k][2], 0 } }; }
+}
+static void held_range(void) {
+    g_held_lo = 1024; g_held_hi = 0;
+    for (u32 k = 0; k < g_held_n; k++) { if (held[k].at < g_held_lo) g_held_lo = held[k].at; if (held[k].end > g_held_hi) g_held_hi = held[k].end; }
+}
+static void held_drop(u32 i) { for (g_held_n--; i < g_held_n; i++) held[i] = held[i + 1]; }
+/* Scrive in memoria VU un lotto che era passato dalla strada breve. */
+static void held_write_(u32 i) {
+    const Held h = held[i];
+    const u8 *p = h.p, *const end = p + h.n;
+    const int late = g_no_late;
+    Vif f = vif;
+    held_drop(i); held_range();
+    g_lots.written++;
+    g_no_late = 1; f.tops = h.at;
+    for (u32 k = 0; k < h.npro; k++) { const u32 at = (f.tops + h.pat[k]) & 1023; vu_late_drop(at, 1); mem1[at] = (v128){ .w = { h.pw[k][0], h.pw[k][1], h.pw[k][2], 0 } }; }
+    while (p + 4 <= end) {
+        u32 w; memcpy(&w, p, 4); p += 4;
+        const u32 c = w >> 24 & 127, num = w >> 16 & 255;
+        if (c == 0x20) { memcpy(&f.mask, p, 4); p += 4; }
+        else if (c >= 0x60) { const u32 n = vif_unpack_size(&f, c, num); if (p + n > end) break; f.late = 0; vu_late_drop((f.tops + (w & 1023)) & 1023, num ? num : 256); vif_unpack(&f, mem1, 1023, c, w & 0xffff, num, p); p += n; }
+    }
+    g_no_late = late;
+}
+static void held_write(u32 i) { PART(1, 53, held_write_(i)); }
+/* Chi tocca un posto li vuole tutti e nell'ordine: anche quelli sotto, dal più vecchio. */
+void vu_held_hit(u32 at, u32 n) {
+    u32 last = 0;
+    for (u32 k = 0; k < g_held_n; k++) if (at < held[k].end && at + n > held[k].at) last = k + 1;
+    while (last--) held_write(0);
+}
+/* Un lotto nuovo copre per intero quelli di prima nello stesso posto. */
+static void held_cover(u32 at, u32 end) {
+    const u32 was = g_held_n;
+    for (u32 k = 0; k < g_held_n;) if (at <= held[k].at && end >= held[k].end) held_drop(k); else k++;
+    if (g_held_n != was) held_range();
+}
+static void run(u32 pc) {
+    if (pro.n) PART(1, 57, pro_flush());
+    lot_runs++;
+    g_gfx.mscal++;
+    vu1.top = (u16)vif.tops;
+    vu1.itop = (u16)vif.itops;
+    vif.dbf ^= 1;
+    vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+    if (g_vu_slow) vu_settle_all();
+    if (g_vu_slow) vu_interp(&vu1, pc); else
+    PART(1, 40, vu_run(&vu1, pc, &image1));
+}
+/* Per le prove che ripartono da metà di un dump: la memoria e il codice della VU com'erano lì. */
+void vif1_state(int save) {
+    static v128 m[1024]; static u32 c[2048 * 2]; static Vu v; static Vif f;
+    if (save) { memcpy(m, mem1, sizeof m); memcpy(c, code1, sizeof c); v = vu1; f = vif; }
+    else { memcpy(mem1, m, sizeof m); memcpy(code1, c, sizeof c); vu1 = v; vif = f; image1 = NULL; carry_n = direct_left = open_left = 0; lent.p = NULL; }
+}
+/* Restituisce i byte consumati, 0 se il comando non è completo. */
+static u32 command(const u8 *p, u32 n) {
+    u32 w, imm, num, cmd, need;
+    memcpy(&w, p, 4);
+    imm = w & 0xffff; num = w >> 16 & 255; cmd = w >> 24 & 127;
+    if (g_lot_on) {
+        if (cmd >= 0x60) { const u32 e = (imm & 1023) + (num ? num : 256); if (!(imm >> 15)) { lot_simple = 0; ctx_ver++; } else if (e > lot_hi) lot_hi = e; }
+        else if (cmd == 0x14) { if (lot_runs) lot_simple = 0; }
+        else if (cmd && cmd != 7 && cmd != 0x20 && cmd != 0x10 && cmd != 0x11 && cmd != 0x13) { lot_simple = 0; ctx_ver++; }
+    } else if (cmd == 0x68 && imm >> 15 && num == 1 && (imm & 1023) < PRO && vif.cl == vif.wl && !vif.mode && !g_no_quick && pro.n < PRO) {
+        if (n < 16) return 0;
+        const u32 k = pro.n++; u32 *const w3 = pro.w[k];
+        memcpy(w3, p + 4, 12); pro.at[k] = imm & 1023;
+        pro.sum = (((pro.sum ^ (imm & 1023)) * 0x01000193u ^ w3[0]) * 0x01000193u ^ w3[1]) * 0x01000193u ^ w3[2];
+        return 16;
+    } else if (cmd >= 0x60) { if (pro.n) pro_flush(); ctx_ver++; }
+    else if (cmd && cmd != 7 && cmd != 0x20 && cmd != 0x10 && cmd != 0x11 && cmd != 0x13 && cmd != 0x50 && cmd != 0x51) ctx_ver++;
+    if (cmd >= 0x60) {
+        /* V3-32 di fila: le matrici, due o tre vettori per volta. Sono metà di tutti gli UNPACK, e il percorso generale costa più di loro. */
+        if (cmd == 0x68 && vif.cl == vif.wl && num && !vif.mode && !g_unpack_slow) {
+            u32 at = ((imm & 1023) + (imm >> 15 ? vif.tops : 0)) & 1023;
+            need = 4 + num * 12;
+            if (n < need) return 0;
+            if (at + num <= 1024) {
+                vu_late_write(at, num, 0);
+                if (g_lot_on && num >= 3 && vu_late_add(&vif, mem1, p + 4, at, num, 12, 0)) return need;        /* le normali */
+                const s32 *s = (const s32 *)(const void *)(p + 4);
+                for (v128 *o = mem1 + at; num; num--, o++, s += 3) vst1q_s32(o->sw, vcombine_s32(vld1_s32(s), vld1_lane_s32(s + 2, vdup_n_s32(0), 0)));
+                return need;
+            }
+        }
+        need = 4 + vif_unpack_size(&vif, cmd, num);
+        if (n < need) return 0;
+        PART(1, 2, vif_unpack(&vif, mem1, 1023, cmd, imm, num, p + 4));
+        return need;
+    }
+    switch (cmd) {
+    case 0x01: vif.cl = imm & 255; vif.wl = imm >> 8; return 4;
+    case 0x02: vif.ofst = imm & 1023; vif.dbf = 0; vif.tops = vif.base; return 4;
+    case 0x03: if (vif.base != (imm & 1023)) vu_settle_all(); vif.base = imm & 1023; return 4;
+    case 0x04: vif.itops = imm & 1023; return 4;
+    case 0x05: vif.mode = imm & 3; return 4;
+    case 0x14: case 0x15: run(imm); return 4;
+    case 0x17: run(vu1.pc); return 4;
+    case 0x20: if (n < 8) return 0; memcpy(&vif.mask, p + 4, 4); return 8;
+    case 0x30: if (n < 20) return 0; memcpy(vif.row, p + 4, 16); return 20;
+    case 0x31: if (n < 20) return 0; memcpy(vif.col, p + 4, 16); return 20;
+    case 0x4a:
+        need = 4 + (num ? num : 256) * 8;
+        if (n < need) return 0;
+        /* Il gioco ricarica di continuo gli stessi pochi kernel, spesso già al loro posto: si dimentica solo ciò che cambia davvero. */
+        if ((imm & 2047) + (need - 4) / 8 <= 2048) {
+            u32 *c = &code1[(imm & 2047) * 2];
+            if (!memcmp(c, p + 4, need - 4)) return need;
+            memcpy(c, p + 4, need - 4);
+            vu_kernels_forget(imm & 2047, (need - 4) / 8);
+            return need;
+        }
+        image1 = NULL;
+        for (u32 k = 0; k < need - 4; k += 4) memcpy(&code1[(imm * 2 + k / 4) & 4095], p + 4 + k, 4);
+        return need;
+    case 0x50: case 0x51: direct_left = imm ? imm : 65536; return 4;
+    case 0x00: case 0x06: case 0x07: case 0x10: case 0x11: case 0x13: return 4;
+    default: { static int k; if (k++ < 10) rt_log("VIF1: comando ignoto %08x", w); return 4; }
+    }
+}
+static void feed(const u8 *d, u32 n);
+static int held_on;                                                    /* il pezzo resta dov'è fino a vif1_release: un lotto in prestito può aspettare il suo avvio nel pezzo dopo */
+static void lent_write(void);
+void vif1_feed_held(const u8 *d, u32 n) { held_on = 1; feed(d, n); held_on = 0; }
+void vif1_release(void) { lent_write(); vu_settle_all(); }
+void vif1_feed(const u8 *d, u32 n) {
+    g_lots.loose++; g_lots.bytes += n;
+    PART(1, 52, feed(d, n));
+    if (!g_no_late) PART(1, 55, vu_settle_all());                        /* il pacchetto sta per sparire; ciò che resta in sospeso da un pezzo fermo (lots.c) può aspettare */
+}
+/* Un pezzo fermo, letto dov'è nella memoria del gioco: vertici, UV e colori restano lì finché qualcuno non li chiede. */
+void vif1_lot(const u8 *p, u32 n, u32 slot) {
+    const int was = g_no_late;
+    int ok = 0;
+    if (!carry_n && !direct_left) PART(1, 50, ok = lot_open(p, n, slot));
+    if (!ok) { if (carry_n || direct_left) feed(p, n); return; }
+    LotQuick q;
+    const u32 at = vif.tops;
+    int quick = 0;
+    if (vif.cl == vif.wl && !vif.mode) PART(1, 54, quick = lot_quick(ctx_ver, pro.sum, &q));
+    if (quick) {
+        const u32 end = at + q.top;
+        held_cover(at, end);
+        if (g_vu_late_n && at < g_vu_late_hi && end > g_vu_late_lo) vu_late_cover(at, q.top, 0);
+        if (g_held_n == HELD) held_write(0);
+        Held *const h = &held[g_held_n++];
+        h->p = p; h->n = n; h->at = at; h->end = end; h->npro = pro.n;
+        for (u32 k = 0; k < pro.n; k++) { h->pat[k] = pro.at[k]; memcpy(h->pw[k], pro.w[k], 12); }
+        pro.n = pro.sum = 0;
+        held_range();
+        vif.mask = q.mask;
+        g_gfx.mscal++;
+        vu1.top = (u16)at; vu1.itop = (u16)vif.itops;
+        vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+        lot_close();
+        return;
+    }
+    const u32 psum = pro.sum, pn = pro.n, ran = g_chains.lots;
+    if (g_held_n && lot_top()) held_cover(at, at + lot_top());
+    if (pro.n) pro_flush();
+    g_no_late = 0; lot_hi = 0; lot_runs = 0; lot_simple = 1;
+    PART(1, 51, feed(p, n));
+    lot_done(ctx_ver, psum, pn, g_chains.lots - ran, lot_simple && lot_runs == 1, vif.mask, 0, lot_hi);
+    g_no_late = was;
+    if (direct_left) { direct_left = 0; g_lots.torn++; }
+    lot_close();
+}
+/* ---- la lettura per Zatch ----
+ * Il gioco manda sempre le stesse quattordici sequenze: un lotto è UNPACK V4-32 a TOPS, FLUSHE, MSCNT; tra un lotto e l'altro registri per DIRECT e, se
+ * cambia oggetto, qualche costante a indirizzo fisso. Qui stanno quei comandi; tutto il resto passa da command(), che resta il riferimento (g_vif_slow).
+ *  - I dati di un UNPACK si scrivono man mano che arrivano: dal DMA il comando e i suoi dati sono pezzi diversi, e prima passavano da carry.
+ *  - Un lotto arrivato intero non si copia nella memoria della VU: vu_zatch lo legge dal pacchetto. Va scritto (lent_write) solo se lo vuole
+ *    qualcun altro, se un altro comando tocca il suo posto, o se il pacchetto finisce prima dell'avvio. */
+int g_vif_slow;
+static void put(u32 at, const u8 *d, u32 q) {
+    float *o = mem1[at].f;
+    for (; q >= 2; q -= 2, d += 32, o += 8) {
+        if (g_ahead) __builtin_prefetch(d + 256);
+        const uint8x16_t a = vld1q_u8(d), b = vld1q_u8(d + 16);
+        vst1q_f32(o, vreinterpretq_f32_u8(a)); vst1q_f32(o + 4, vreinterpretq_f32_u8(b));
+    }
+    if (q) vst1q_f32(o, vreinterpretq_f32_u8(vld1q_u8(d)));
+}
+static void lent_write(void) { if (lent.p) { put(lent.at, lent.p, lent.n); lent.p = NULL; } }
+static void start(u32 pc) {
+    if (lent.p) {
+        if (!image1) image1 = vu_image(&vu1);
+        vu1.top = (u16)vif.tops;
+        if (lent.at == vif.tops && vu_ready(&vu1, image1) && vu_zatch(&vu1, pc, lent.p, lent.n)) {
+            lent.p = NULL;
+            lot_runs++; g_gfx.mscal++; g_vu_static++;
+            vu1.itop = (u16)vif.itops;
+            vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+            return;
+        }
+        lent_write();
+    }
+    run(pc);
+}
+static void feed_zatch(const u8 *d, u32 n) {
+    while (n) {
+        if (carry_n) {                                                  /* un comando spezzato: a mano a mano, finché command() lo accetta */
+            const u32 old = carry_n, k = n < 4 - (old & 3) ? n : 4 - (old & 3);
+            memcpy(carry + old, d, k); carry_n += k; d += k; n -= k;
+            if (direct_left ? carry_n == 16 : open_left ? carry_n == 16 : 0) {
+                if (direct_left) { direct_left--; g_gif_link.feed(2, carry, 1); } else { put(open_at++, carry, 1); open_left--; }
+                carry_n = 0;
+            } else if (!direct_left && !open_left && !(carry_n & 3)) {
+                lent_write();
+                const u32 used = command(carry, carry_n);
+                if (used) { if (used != carry_n) rt_fatal(NULL, "VIF1: conto dei byte errato"); carry_n = 0; }
+                else if (carry_n == sizeof carry) rt_fatal(NULL, "VIF1: comando troppo lungo");
+            }
+            continue;
+        }
+        if (direct_left | open_left) {
+            const u32 want = direct_left ? direct_left : open_left, q = n / 16 < want ? n / 16 : want;
+            if (q) {
+                if (direct_left) { PART(1, 4, g_gif_link.feed(2, d, q)); direct_left -= q; }
+                else { put(open_at, d, q); open_at += q; open_left -= q; }
+                d += q * 16; n -= q * 16;
+            }
+            if (!q || (n && n < 16 && (direct_left | open_left))) { memcpy(carry, d, n); carry_n = n; break; }
+            continue;
+        }
+        if (n < 4) { memcpy(carry, d, n); carry_n = n; break; }
+        u32 w; memcpy(&w, d, 4);
+        const u32 c = w >> 24 & 127, imm = w & 0xffff;
+        if (c == 0 || c == 0x10 || c == 0x11) { d += 4; n -= 4; continue; }
+        if (c == 0x6c && vif.cl == vif.wl && !vif.mode) {
+            const u32 num = w >> 16 & 255 ? w >> 16 & 255 : 256, at = ((imm & 1023) + (imm >> 15 ? vif.tops : 0)) & 1023;
+            if (at + num <= 1024) {
+                d += 4; n -= 4;
+                if (lent.p && at < lent.at + lent.n && at + num > lent.at) lent_write();
+                if (imm >> 15 && num > 1 && n >= num * 16 && !lent.p) { lent.p = d; lent.at = at; lent.n = num; d += num * 16; n -= num * 16; }
+                else { open_left = num; open_at = at; }
+                continue;
+            }
+        }
+        if (c == 0x17 || c == 0x14) { d += 4; n -= 4; start(c == 0x17 ? vu1.pc : imm); continue; }
+        if (c == 0x50) { direct_left = imm ? imm : 65536; d += 4; n -= 4; continue; }
+        lent_write();
+        const u32 used = command(d, n);
+        if (used) { d += used; n -= used; continue; }
+        if (n > sizeof carry) rt_fatal(NULL, "VIF1: comando troppo lungo");
+        memcpy(carry, d, n); carry_n = n; break;
+    }
+    if (!held_on) lent_write();                                         /* il pacchetto sta per sparire */
+}
+static void feed(const u8 *d, u32 n) {
+    if (g_no_lots && !g_lot_on && !g_vif_slow && !g_vu_slow && !g_unpack_slow) { feed_zatch(d, n); return; }
+    while (n) {
+        if (direct_left && !carry_n) {
+            u32 q = n / 16 < direct_left ? n / 16 : direct_left;
+            if (q) { PART(1, 4, g_gif_link.feed(2, d, q)); direct_left -= q; d += q * 16; n -= q * 16; continue; }
+        }
+        if (direct_left) {                                  /* quadword spezzata */
+            u32 k = 16 - carry_n < n ? 16 - carry_n : n;
+            memcpy(carry + carry_n, d, k); carry_n += k; d += k; n -= k;
+            if (carry_n == 16) { carry_n = 0; direct_left--; g_gif_link.feed(2, carry, 1); }
+            continue;
+        }
+        if (carry_n) {
+            u32 old = carry_n, k = sizeof carry - carry_n < n ? (u32)sizeof carry - carry_n : n, used;
+            if (k > 4096) k = 4096;
+            memcpy(carry + carry_n, d, k);
+            vu_settle_all();
+            used = old + k >= 4 ? command(carry, old + k) : 0;
+            vu_settle_all();
+            if (used) { carry_n = 0; if (used < old) rt_fatal(NULL, "VIF1: conto dei byte errato"); d += used - old; n -= used - old; }
+            else { carry_n += k; d += k; n -= k; }
+            continue;
+        }
+        u32 used = n >= 4 ? command(d, n) : 0;
+        if (!used) {
+            if (g_lot_on) { g_lots.torn++; return; }             /* riscritto mentre si leggeva: il resto si perde */
+            if (n > sizeof carry) rt_fatal(NULL, "VIF1: comando troppo lungo");
+            memcpy(carry, d, n); carry_n = n; return;
+        }
+        d += used; n -= used;
+    }
+}

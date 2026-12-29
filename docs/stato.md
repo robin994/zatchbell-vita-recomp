@@ -1,0 +1,49 @@
+# Stato (29 dicembre 2026)
+
+## Fatto e visto funzionare
+- Titolo, menu, scena della storia, primo combattimento e pausa: sul Mac e su Vita3K (col VPK, ATTRIBUTE2=12).
+- Testi e voci JP/EN indipendenti, cambio durante il gioco (runtime/lang.c, runtime/text.c). Il cambio al volo è provato sul Mac.
+- 60 immagini al secondo: la logica va già a passi da 1/60 e recupera i vblank passati; `zatch_vsync` (0x1d94a8) sveglia il ciclo a ogni vblank
+  invece che ogni 2. Il timer di gioco scorre quasi uguale a 30 e a 60 (confronto a occhio, non misura).
+- 16:9 vero: `zatch_lens` (0x2285a0) allarga la lente; rec.c restringe il 2D verso il centro. Schermate solo 2D: 4:3 al centro.
+
+## Grafica: cose proprie di Zatch
+- Bersagli 512x448 a 16 bit (menu, 3D) e 640x448 a 32 (storia). Q, S e T sono negativi: conta il rapporto.
+- Il 2D è fatto di tessere 8x8 caricate una per una in una texture dichiarata 32x32 (il resto è spazzatura): atlante in rec.c, chiave sulla zona usata.
+  Scena della storia sul Mac, tempo GL: 38 s -> 0,9 s.
+
+## VU1 a mano (gfx/vu_zatch.c)
+- Un solo microprogramma (443 istruzioni). In un vblank di combattimento: 12.000 vertici rigidi, 10.000 con lo scheletro, 3.600 lotti.
+- Quattro vertici alla volta, pacchetto scritto dritto nella coda del GS. Il 93% dei vertici con lo scheletro ha un osso solo di peso 1: gli altri tre,
+  che il microprogramma calcola sempre, si saltano. Forme mai viste e avvii che caricano le costanti restano al C generato.
+- Sul Mac i pacchetti sono uguali bit per bit a quelli del C generato, in tutto ciò che il GS legge (2,79 milioni, dai menu al combattimento):
+  `build/mac/vubench DUMP PRIMO ULTIMO`, con VUGEN=1 per il generato. Mai capitato nel dump: disegno a fumetto con facce tolte (avvio c).
+- Su ARMv7 1/w è stimato (due passi di Newton): x e y cambiano al più di 1/16 di pixel, in circa 2 vertici su 1000; z al più di 4/16.
+- Su Vita3K, stesso VPK, due corse per parte alternate, ultimi 5 s in combattimento: VU da 25 a 14-17 ms a immagine, da 25 a 37 immagini/s.
+- Per confronto sulla console: `vumano=0` in prova.txt rimette il C generato.
+
+## Lettura VIF1 (gfx/vif.c, feed_zatch)
+- Il gioco manda poche sequenze sempre uguali e un solo formato di UNPACK (V4-32); un lotto è UNPACK a TOPS, FLUSHE, MSCNT. In un vblank denso: 2.570 lotti,
+  2.460 DIRECT, 1,7 MB. Il resto dei comandi passa ancora da command().
+- Un UNPACK si scrive man mano che arriva (prima, staccato dai suoi dati dal DMA, passava da un buffer), e un lotto arrivato intero non si copia:
+  vu_zatch legge i vertici dal pacchetto, allineato solo a 4 (niente letture NEON con allineamento dichiarato su quei puntatori).
+- Spente le strade dei modelli fermi di CNK (g_no_lots): su un milione di pezzi ne servivano 8, e la logica ne calcolava le impronte.
+- Prove con vubench: stessi pacchetti e stessi DIRECT di prima sui vblank 0-4600 del primo combattimento, anche a messaggi da 8 KB (UNITI) o a pezzi
+  da 24, 12 e 5 byte (UNITI, SPEZZA; vblank 4550-4600). VIFOLD=1 è la lettura di prima.
+- Sul Mac VIF+VU: 0,30 -> 0,19 ms a vblank con messaggi da 8 KB. Su Vita3K, due corse per parte alternate: VU 15-17 -> 10 ms a immagine, da 36-37 a 50 immagini/s.
+- Per confronto sulla console: `vifnuovo=0` in prova.txt (rimette anche i modelli fermi).
+
+## Testi e voci inglesi, filmati
+- `tools/english.py` prende dalla ISO americana testi, voci e scene (4913 file); 2358 sono identici nel disco giapponese e si leggono da lì.
+  Il resto fa 276 MB contro 1984. Metà della ISO americana è `DAMY.DA`, riempimento.
+- Confronto ISO intera / `.dat`: tutte le voci nelle quattro combinazioni di lingua, lette come le legge il gioco, 14596 letture e 126 scene miste identiche
+  (`SCENE=CARTELLA PARTE=k PARTI=4 build/mac/zatch --mute --seconds 100 --usa FILE ELF ISO`: le opzioni vanno prima dei file).
+- Filmati: non ce ne sono. Gli indici coprono tutto `OUT2.CAR` in entrambi i dischi (7867 e 7893 file) e nessun tipo è un video; niente intestazioni
+  MPEG valide, niente nomi di IPU o MPEG nell'eseguibile. Le scene della storia sono immagini, testi e voce (`.vo`): H.264 e SceAvPlayer non servono.
+
+## Da fare
+- Velocità sulla console: mai provata. Su Vita3K il combattimento tocca il tetto della prova (50 immagini/s, passo 20 ms): lì non si vede più quanto margine c'è.
+- HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
+- Mai provati: salvataggio e caricamento, altre modalità (arcade, minigiochi, galleria), audio su Vita3K, gruppi SE inglesi oltre la SPU.
+- Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).
+- vu_native.c, vu0_native.c, lots.c, models.c sono ancora quelli di CNK e qui non scattano; tools/release.py è da adattare.

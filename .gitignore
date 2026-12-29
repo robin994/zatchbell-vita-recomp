@@ -1,0 +1,29 @@
+# Materiale originale del gioco e tutto ciò che ne deriva: mai nella repo
+/original/
+/gen/
+/build*/
+*.iso
+*.bin
+*.ELF
+*.IRX
+*.IMG
+*.WAD
+*.PSS
+SLES_*
+SLUS_*
+SLPS_*
+!/config/SLPS_*.json
+# Altro
+__pycache__/
+*.pyc
+.DS_Store
+*.vpk
+*.self
+*.velf
+*.log
+/save/
+*.mp4
+*.dat
+*.ppm
+# Immagini di icona e LiveArea: grafica del gioco, restano in locale
+/vita/sce_sys/**/*.png
