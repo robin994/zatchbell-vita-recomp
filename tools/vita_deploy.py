@@ -19,7 +19,7 @@ import time
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VPK = ROOT + os.environ.get("ZATCH_BUILD", "/build-vita") + "/zatch.vpk"
+VPK = os.path.join(ROOT, os.environ.get("ZATCH_BUILD", "build-vita").lstrip("/"), "zatch.vpk")
 DATA, TITLE = "ux0:data/zatch", "GASHV0001"
 
 

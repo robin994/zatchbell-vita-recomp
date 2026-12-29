@@ -31,7 +31,16 @@
         "0x001e3a78": "zatch_text",
         "0x001d2210": "zatch_frame",
         "0x001d94a8": "zatch_vsync",
-        "0x002285a0": "zatch_lens"
+        "0x002285a0": "zatch_lens",
+        "0x00227698": "zm_mul",
+        "0x00227d98": "zm_copy",
+        "0x00227f40": "zm_unit",
+        "0x00227cc8": "zm_move",
+        "0x00227808": "zm_unitv",
+        "0x00228010": "zm_turnz",
+        "0x00228100": "zm_turnx",
+        "0x002281f8": "zm_turny",
+        "0x0022d840": "zm_sqrtf"
     },
     "frame": [],
     "cut": [],
