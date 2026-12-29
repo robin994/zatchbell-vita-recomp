@@ -168,6 +168,7 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         if (!d) return;
         if (away) d = moved(addr, qwc * 16, mv, nmv, d);
         else if (qwc && tadr - MOVING_LO < MOVING_HI - MOVING_LO) t = moved(tadr, 16 + qwc * 16, mv, nmv, dma_ptr(tadr, 16)), d = t + 16;      /* tag e dati dalla stessa parte */
+        if (id == 1 && pair && tags && qwc) { const u32 skip = vif1_run(t); if (skip) { tadr += skip; continue; } }
         /* il prossimo nodo, mentre si lavora su questo */
         extern int g_ahead;                                     /* gfx/unpack.c */
         if (!g_ahead) { }

@@ -32,7 +32,8 @@ static u32 images, alarm_;
  * cambiato (un'arena nuova al posto della vecchia ne cambia migliaia insieme). Gli altri non toccano né i dati né la seconda riga della scheda. */
 static inline int my_turn(u32 at) { return !(((at >> 4) * 0x9e3779b1u >> 13 ^ images) & 3) || (s32)(alarm_ - images) > 0; }
 static inline u32 phase_now(void) { return images >> 2 & (PHASES - 1); }
-static void changed(void) { alarm_ = images + 9; g_zlots.changed++; }
+static u32 epoch = 1;                                             /* cresce quando un lotto cambia: tutte le file imparate prima non valgono più */
+static void changed(void) { alarm_ = images + 9; epoch++; g_zlots.changed++; }
 
 typedef union { float f[4]; u32 w[4]; } __attribute__((packed, aligned(4), may_alias)) Q;
 static u16 part_of(const u8 *d, u32 size, u32 phase) {
@@ -89,7 +90,8 @@ static struct { v128 m[17], tint, fog; int ok; u32 ver[2]; } last;      /* ver: 
 static u64 defined, checked; static u32 bone_ver; static v128 bone[BONES][4];
 static struct { HwMesh m; HwRun r; u32 lo, hi; float ta; } run;
 void zlots_forget(void) { zlots_flush(); last.ok = 0; last.ver[0] = last.ver[1] = 0; defined = 0; }
-void zlots_image(void) { images++; zlots_forget(); }
+static void row_store(void);
+void zlots_image(void) { images++; row_store(); zlots_forget(); }
 static int same4(const v128 *a, const v128 *b, u32 n) {
     uint32x4_t d = vdupq_n_u32(0);
     for (u32 k = 0; k < n; k++) d = vorrq_u32(d, veorq_u32(vld1q_u32(a[k].w), vld1q_u32(b[k].w)));
@@ -185,6 +187,70 @@ void zlot_ahead(const u8 *p) {                                    /* il lotto ch
     __builtin_prefetch(l);
     if (my_turn((u32)(p - g_stable_lo))) { __builtin_prefetch((const u8 *)l + 32); __builtin_prefetch(p + phase_now() * 32); }
 }
+/* Una fila: lotti SURE uno dietro l'altro in memoria (etichetta DMA `cnt`, dati, etichetta...) che nel banco sono un tratto solo. Basta la scheda della
+ * fila: si legge questa e si salta alla fine, senza passare per etichette e schede dei singoli lotti. Il controllo resta quello di prima: a ogni
+ * immagine un lotto su quattro rilegge una riga, e in più la sua etichetta. */
+enum { ROWS = 1 << 12, STEPS = 1 << 16, ROW_MAX = 255 };
+typedef struct { u32 at; u16 slot, num; } Step;
+typedef struct { u32 at, end, steps, epoch, verts; u16 n, big; u8 kind, pad[7]; Lot all; } __attribute__((aligned(64))) Row;       /* at: l'etichetta del primo, più uno; all: un lotto finto grande come la fila */
+static Row rows[ROWS + WAYS], row_;
+static Step steps[STEPS], open_[ROW_MAX]; static u32 step_n;
+int g_no_rows;
+INL u32 row_home(u32 at) { return (at >> 4) * 0x9e3779b1u >> 20; }
+static void row_store(void) {
+    if (row_.n > 1 && !g_no_rows) {
+        Row *const h = &rows[row_home(row_.at - 1)], *r = NULL;
+        for (u32 k = 0; k < WAYS && !r; k++) if (h[k].at == row_.at && h[k].kind == row_.kind) r = &h[k];
+        for (u32 k = 0; k < WAYS && !r; k++) if (!h[k].at || h[k].epoch != epoch || step_n - h[k].steps > STEPS - ROW_MAX) r = &h[k];
+        if (!r) r = &h[images & (WAYS - 1)];
+        if ((step_n & (STEPS - 1)) + row_.n > STEPS) step_n = (step_n | (STEPS - 1)) + 1;
+        row_.steps = step_n; row_.epoch = epoch; *r = row_;
+        memcpy(&steps[step_n & (STEPS - 1)], open_, row_.n * sizeof *open_); step_n += row_.n;
+        g_zlots.learnt++;
+    }
+    row_.n = 0;
+}
+/* È davvero un anello `cnt` con dentro solo questo lotto? */
+static inline int row_tag(const u8 *t, u32 num) { u32 w[4]; memcpy(w, t, 16); return w[0] == (1u << 28 | (num + 1)) && !w[2] && w[3] == (0x6c008000u | num << 16); }
+static void row_learn(const Lot *l, const u8 *p, u32 num) {
+    const u32 at = (u32)(p - g_stable_lo);
+    if (at < 16 || !row_tag(p - 16, num)) { row_store(); return; }
+    if (!(row_.n && row_.end == at - 16 && row_.n < ROW_MAX && row_.kind == l->kind && row_.all.bank == l->bank && row_.all.gen == l->gen && row_.all.prim == l->prim
+          && row_.all.first + row_.all.ni == l->first && row_.all.ni + l->ni <= RUN_INDEX)) {
+        row_store();
+        row_.at = at - 16 + 1; row_.kind = l->kind; row_.all = *l; row_.all.ni = 0; row_.verts = 0; row_.big = 0;
+    }
+    open_[row_.n++] = (Step){ at, (u16)(l - lots), (u16)num };
+    const u32 lo = row_.all.alpha & 255, hi = row_.all.alpha >> 8, a = l->alpha & 255, b = l->alpha >> 8;
+    row_.all.alpha = (u16)((a < lo ? a : lo) | (b > hi ? b : hi) << 8); row_.all.used |= l->used; row_.all.ni = (u16)(row_.all.ni + l->ni);
+    row_.verts += l->n; if (l->n > row_.big) row_.big = l->n;
+    row_.end = at + num * 16 + 16;
+}
+/* La fila che comincia con l'etichetta t: quanti lotti, e in *size quanti byte. top: la più alta delle due metà della memoria VU. */
+u32 zlot_run(const Vu *v, u32 top, const u8 *t, u32 *size) {
+    if (g_zlots_off || g_no_rows || t < g_stable_lo || t >= g_stable_hi) return 0;
+    const int skin = v->pc == 0x1b9, toon = skin && !(v->vi[8] & 1);
+    const u32 at = (u32)(t - g_stable_lo), kind = 1u + (u32)skin + (u32)toon;
+    Row *r = &rows[row_home(at)], *const e = r + WAYS;
+    while (r->at != at + 1 || r->kind != kind) if (++r == e) return 0;
+    if (r->epoch != epoch || step_n - r->steps > STEPS - ROW_MAX || !bank_alive(r->all.bank, r->all.gen) || top + 0x89 + 3u * r->big > 1024) return 0;
+    if (toon && (v->mem[0x107].w[0] & 0xffff) != 0x8000) return 0;
+    __builtin_prefetch(g_stable_lo + r->end);
+    const Step *const s = &steps[r->steps & (STEPS - 1)];
+    const u32 n = r->n, by = (s32)(alarm_ - images) > 0 ? 1 : 4, from = by == 1 ? 0 : (images - (at >> 4)) & 3, ph = phase_now();
+    for (u32 k = from; k < n && k < from + 3 * by; k += by) { __builtin_prefetch(&lots[s[k].slot]); __builtin_prefetch((const u8 *)&lots[s[k].slot] + 32); __builtin_prefetch(g_stable_lo + s[k].at - 16); __builtin_prefetch(g_stable_lo + s[k].at + ph * 32); }
+    for (u32 k = from; k < n; k += by) {
+        if (k + 3 * by < n) { const Step *const a = &s[k + 3 * by]; __builtin_prefetch(&lots[a->slot]); __builtin_prefetch((const u8 *)&lots[a->slot] + 32); __builtin_prefetch(g_stable_lo + a->at - 16); __builtin_prefetch(g_stable_lo + a->at + ph * 32); }
+        Lot *const l = &lots[s[k].slot]; const u8 *const p = g_stable_lo + s[k].at;
+        if (l->at != s[k].at + 1 || l->kind != kind || l->state != SURE || !row_tag(p - 16, s[k].num)) { r->at = 0; return 0; }
+        if (ph * 32 + 16 <= s[k].num * 16u && part_of(p, s[k].num * 16u, ph) != l->part[ph]) { l->state = NEW; l->missed++; changed(); return 0; }
+        l->seen = (u16)images;
+    }
+    PART(1, 44, add(&r->all, v, skin, toon));
+    g_zlots.hits += n - 1; g_zlots.verts += r->verts - r->all.n; g_zlots.quick += n; g_zlots.rows++; g_zlots.inrow += n;
+    *size = r->end - at;
+    return n;
+}
 /* Un lotto conosciuto: 1 se è fatto. num: quadword del lotto; dietro, nel pezzo, ci devono essere solo NOP, NOP, FLUSH e l'avvio. */
 int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
     if (g_zlots_off || p < g_stable_lo || p >= g_stable_hi) return 0;
@@ -201,6 +267,7 @@ int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
     }
     if (UNLIKELY(l->state == LIVE)) { u32 w[4]; memcpy(w, p + num * 16, 16); if (w[0] | w[1] || (w[2] != 0x10000000 && w[2] != 0x11000000 && w[2]) || w[3] != 0x17000000) return 0; l->state = SURE; }
     g_zlots.quick++;
+    row_learn(l, p, num);
     PART(1, 44, add(l, v, skin, toon));
     return 1;
 }

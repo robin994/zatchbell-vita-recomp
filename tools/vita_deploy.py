@@ -158,7 +158,7 @@ ap.add_argument("azione", choices=["check", "iso", "install", "run", "log", "fil
 ap.add_argument("file", nargs="?")
 ap.add_argument("--nome", choices=["gioco", "usa", "inglese"], default="gioco")
 ap.add_argument("--secondi", type=int, default=60)
-for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia"):
+for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file"):
     ap.add_argument("--" + o)
 a = ap.parse_args()
 f = connect(a.host)
@@ -207,7 +207,7 @@ elif a.azione == "run":
     print("quit:", command(a.host, "quit " + TITLE))
     time.sleep(2)
     old = names(f, DATA)
-    script = "".join(f"{o}={getattr(a, o)}\n" for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia") if getattr(a, o))
+    script = "".join(f"{o}={getattr(a, o)}\n" for o in ("tasti", "vblank", "foto", "passo", "testi", "voci", "vumano", "vifnuovo", "veloce", "campioni", "funzioni", "lista", "arm", "pronti", "anticipo", "gpu", "limite", "gl", "banco", "ordine", "traccia", "file") if getattr(a, o))
     if script:
         put(f, script.encode(), DATA + "/prova.txt")
     elif "prova.txt" in old:

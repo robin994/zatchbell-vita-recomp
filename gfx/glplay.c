@@ -66,15 +66,11 @@ void hw_chain_read(void) {}
 void hw_chain_signal(void) {}
 int g_dma_defer = 1, g_frame_limit = 60;
 /* CATENA=1: come sulla console, i pezzi di un'immagine si leggono sul posto e quelli grandi stanno sempre allo stesso indirizzo. */
-enum { HOME = 64 << 20, PIECES = 1 << 16, HOMES = 1 << 20 };
+enum { HOME = 160 << 20, PIECES = 1 << 16, HOMES = 1 << 20 };
 static u8 *home; static u32 home_at;
 static struct { const u8 *d; u32 n; } piece[2][PIECES]; static u32 npiece[2];
 static u8 *loose[2]; static u32 nloose[2];
 static struct { u64 h; const u8 *d; u32 n; } homes[HOMES];
-void vif1_chain(u32 a, const Moving *m, u32 n, void (*f)(void *, const u8 *, u32), int (*pair)(const u8 *, const u8 *, u32), void *u) {
-    (void)m; (void)n;
-    for (u32 k = 0; k < npiece[a]; k++) { if (pair && piece[a][k].n == 8 && k + 1 < npiece[a] && pair(piece[a][k].d, piece[a][k + 1].d, piece[a][k + 1].n)) { k++; continue; } f(u, piece[a][k].d, piece[a][k].n); }
-}
 static const u8 *settle(const u8 *d, u32 n) {
     u64 h = 0xcbf29ce484222325ull ^ n;
     for (u32 k = 0; k + 8 <= n; k += 8) { u64 v; memcpy(&v, d + k, 8); h = (h ^ v) * 0x100000001b3ull; h ^= h >> 29; }
@@ -86,6 +82,40 @@ static const u8 *settle(const u8 *d, u32 n) {
         homes[i].h = h; homes[i].n = n; homes[i].d = home + home_at; home_at += (n + 15) & ~15u;
     }
     return homes[i].d;
+}
+/* I lotti in fila come nella memoria del gioco: ognuno dietro la sua etichetta DMA. runs[] dice dove comincia, nel posto fermo, la fila che parte da quel pezzo. */
+static const u8 *runs[2][PIECES]; static u16 run_n[2][PIECES];
+static int lot_at(u32 a, u32 k, const u8 **d, u32 *n, u32 *used) {
+    if (k >= npiece[a]) return 0;
+    const u8 *p = piece[a][k].d; u32 w[2], z = piece[a][k].n; if (z < 8) return 0;
+    memcpy(w, p, 8); if (w[0] || (w[1] & 0xff00ffff) != 0x6c008000) return 0;
+    if (z == 8 && k + 1 < npiece[a]) { *d = piece[a][k + 1].d; *n = piece[a][k + 1].n; *used = 2; } else { *d = p + 8; *n = z - 8; *used = 1; }
+    return *n == (w[1] >> 16 & 255) * 16 + 16;
+}
+static void make_runs(u32 a) {
+    static u8 b[1 << 20];
+    memset(run_n[a], 0, npiece[a] * sizeof **run_n);
+    for (u32 k = 0; k < npiece[a];) {
+        const u8 *d; u32 n, used, c = 0, z = 0, q = k;
+        while (c < 1000 && z + 8192 < sizeof b && lot_at(a, q, &d, &n, &used)) { const u32 t[4] = { 1u << 28 | n / 16, 0, 0, 0x6c008000u | (n / 16 - 1) << 16 }; memcpy(b + z, t, 16); memcpy(b + z + 16, d, n); z += 16 + n; q += used; c++; }
+        if (c > 1) { memset(b + z, 0, 16); z += 16;                  /* un fine: due file vicine nel posto fermo non sono una fila */
+            const u8 *const o = settle(b, z); if (o) { runs[a][k] = o; run_n[a][k] = (u16)c; } }
+        k = c ? q : k + 1;
+    }
+}
+void vif1_chain(u32 a, const Moving *m, u32 n, void (*f)(void *, const u8 *, u32), int (*pair)(const u8 *, const u8 *, u32), void *u) {
+    (void)m; (void)n;
+    for (u32 k = 0; k < npiece[a]; k++) {
+        if (pair && run_n[a][k]) {
+            const u8 *t = runs[a][k]; const u32 c = run_n[a][k];
+            for (u32 j = 0; j < c;) { const u32 skip = vif1_run(t); if (skip) { for (const u8 *e = t + skip; t < e; j++) { u32 w; memcpy(&w, t, 4); t += 16 + (w & 0xffff) * 16; } continue; }
+                u32 w; memcpy(&w, t, 4); w = (w & 0xffff) * 16; if (!pair(t + 8, t + 16, w)) f(u, t + 8, 8 + w); t += 16 + w; j++; }
+            for (u32 j = 0; j < c; j++) { const u8 *d; u32 z, used; lot_at(a, k, &d, &z, &used); k += used; }
+            k--; continue;
+        }
+        if (pair && piece[a][k].n == 8 && k + 1 < npiece[a] && pair(piece[a][k].d, piece[a][k + 1].d, piece[a][k + 1].n)) { k++; continue; }
+        f(u, piece[a][k].d, piece[a][k].n);
+    }
 }
 int main(int n, char **a) {
     static u8 buf[16 << 20];
@@ -99,6 +129,7 @@ int main(int n, char **a) {
     { extern int g_vu_hand; g_vu_hand = !getenv("VUGEN"); }
     { extern int g_one_pass; extern int g_same; if (getenv("RIPETI")) g_same = 0; if (getenv("PASSATA")) g_one_pass = atoi(getenv("PASSATA")); }
     g_vu_ready = !getenv("PACCHETTI");
+    { extern int g_no_rows; g_no_rows = getenv("NOFILE") != NULL; }
     { extern int g_no_order; g_no_order = getenv("NOORDINE") != NULL; }
     { if (getenv("WIDE")) g_wide = atoi(getenv("WIDE")); }
     g_hw_off = getenv("HWOFF") != NULL; g_probe_log = getenv("SONDA") != NULL;
@@ -118,7 +149,7 @@ int main(int n, char **a) {
 const int all_home = getenv("ALLHOME") ? atoi(getenv("ALLHOME")) : 1 << 30;      /* da quel vblank stanno fermi anche i pezzi piccoli: il posto non basta per tutta la partita */
 play:
     while (fread(h, 4, 2, f) == 2 && h[1] <= sizeof buf && fread(buf, 1, h[1], f) == h[1] && fr <= last) {
-#define SEND() do { pipe_chain(cur); cur ^= 1; pipe_chain_wait(); npiece[cur] = nloose[cur] = 0; } while (0)
+#define SEND() do { if (fr >= all_home) make_runs(cur); pipe_chain(cur); cur ^= 1; pipe_chain_wait(); npiece[cur] = nloose[cur] = 0; } while (0)
         if (chain && npiece[cur] && (h[0] == 2 || npiece[cur] == PIECES || nloose[cur] + h[1] + 16 > 32 << 20)) SEND();      /* le texture del canale 2 restano al loro posto tra le liste */
         if (h[0] == 1 && chain) {
             const u8 *d = h[1] >= (fr >= all_home ? 64 : 2048) ? settle(buf, h[1]) : NULL;
@@ -146,7 +177,7 @@ play:
     { extern u64 g_vu_changes, g_vu_lookups, g_vu_kernel_runs, g_vu_bails, g_vu_static; printf("VU: programmi caricati %llu, kernel cercati %llu, eseguiti %llu, avvii %llu, ripieghi %llu\n", g_vu_changes, g_vu_lookups, g_vu_kernel_runs, g_vu_static, g_vu_bails); }
     printf("riferimenti %u, copiate %u (%u MB); canale 2: %u, %u (%u MB)\n", g_refs.refs, g_refs.sent, g_refs.bytes >> 20, g_refs3.refs, g_refs3.sent, g_refs3.bytes >> 20);
     printf("pezzi fermi %u, vertici riusati %u volte, lotti convertiti %u (%u vertici), banchi riusati %u, cambiati %u, instabili %u, senza posto %u, dipinti %u, controllati %u di cui sbagliati %u, strada breve %u, riscritti %u\n", g_lots.still, g_lots.hits, g_lots.built, g_lots.verts, g_lots.recycled, g_lots.changed, g_lots.changing, g_lots.full, g_lots.painted, g_lots.checked, g_lots.wrong, g_lots.quick, g_lots.written);
-    printf("ZLOTS lotti %u, vertici %u, convertiti %u, cambiati %u, rifiutati %u, senza posto %u, costanti %u, ossa %u, tavolozze %u, file %u, tratti %u\n", g_zlots.hits, g_zlots.verts, g_zlots.built, g_zlots.changed, g_zlots.refused, g_zlots.full, g_zlots.params, g_zlots.bones, g_zlots.palettes, g_zlots.runs, g_zlots.pieces);
+    printf("ZLOTS lotti %u, vertici %u, convertiti %u, cambiati %u, rifiutati %u, senza posto %u, costanti %u, ossa %u, tavolozze %u, file %u, tratti %u, saltate %u, imparate %u\n", g_zlots.hits, g_zlots.verts, g_zlots.built, g_zlots.changed, g_zlots.refused, g_zlots.full, g_zlots.params, g_zlots.bones, g_zlots.palettes, g_zlots.runs, g_zlots.pieces, g_zlots.rows, g_zlots.learnt);
     printf("catene alla GPU %u, vertici %u, costanti nuove %u\n", g_chains.lots, g_chains.verts, g_chains.fresh);
     printf("intermedie %u, stacchi %u, matrici %u trovate %u (girate %u), ossa %u trovate %u, riabbinate %u\n", g_smoothed.images, g_smoothed.cuts, g_smoothed.uni, g_smoothed.uni_found, g_smoothed.spun, g_smoothed.bone, g_smoothed.bone_found, g_smoothed.swapped);
     printf("vertici nativi %u, lenti %u\n", g_gfx.fast, g_gfx.slow);

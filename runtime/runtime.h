@@ -134,5 +134,6 @@ int gfx_chain(u32 tadr);                                 /* 1 se la catena del V
 void gfx_memory_wait(void);                              /* prima di riscrivere la memoria dal disco */
 void gfx_chain_wait(void);                               /* finché non ha finito */
 void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const u8 *d, u32 n), int (*pair)(const u8 *code, const u8 *d, u32 n), void *u);      /* pair: può prendersi un'etichetta e i suoi dati in un colpo solo */
+u32 vif1_run(const u8 *t);                              /* gfx/vif.c: una fila di lotti conosciuti in un colpo; quanti byte di lista saltare */
 void zlot_ahead(const u8 *p);                            /* gfx/zlots.c */
 void gfx_vblank(void);

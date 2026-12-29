@@ -97,6 +97,8 @@ typedef struct { u32 bank, nr, ni, pad, r[RUN_MAX][2]; } HwRun;
 struct Vu;
 int zlot(const struct Vu *v, const u8 *p, u32 n, int skin, int toon);
 int zlot_fast(const struct Vu *v, u32 top, const u8 *p, u32 num);
+u32 zlot_run(const struct Vu *v, u32 top, const u8 *t, u32 *size);
+u32 vif1_run(const u8 *t);                                 /* vif.c */
 void zlot_ahead(const u8 *p);
 void zlots_flush(void);
 extern u32 g_zlot_const, g_zlot_bone;
@@ -104,7 +106,7 @@ void vif1_forget(void);
 int vif1_pair(const u8 *code, const u8 *d, u32 n);       /* vif.c: un comando arrivato da solo e il pezzo dopo; 1 se era un lotto conosciuto ed è fatto */
 void zlots_image(void); void zlots_forget(void);
 extern int g_zlots_off;
-extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes, runs, pieces, quick; } g_zlots;
+extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes, runs, pieces, quick, rows, learnt, inrow; } g_zlots;
 const HwVertex *lots_bank(u32 k);
 const HwSkin *lots_skin(u32 k);
 extern _Atomic u32 g_bank_ver[LOT_BANKS];

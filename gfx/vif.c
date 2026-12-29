@@ -379,6 +379,20 @@ int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
     return 1;
 }
+/* Una fila intera di lotti dalla sua prima etichetta DMA (zlot_run): quanti byte saltare, 0 se si va un lotto alla volta. */
+u32 vif1_run(const u8 *t) {
+    u32 w[2], size; memcpy(w, t + 8, 8);
+    if (w[0] || (w[1] & 0xff00ffff) != 0x6c008000 || !g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
+    if (carry_n | direct_left | open_left | (u32)whole_ || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c) || !image1 || g_vu_probe || !vu_ready(&vu1, image1)) return 0;
+    if (UNLIKELY(tile_n)) tile_out();
+    const u32 other = vif.base + (vif.dbf ? 0 : vif.ofst), n = ({ u32 r_; PART(1, 47, r_ = zlot_run(&vu1, vif.tops > other ? vif.tops : other, t, &size)); r_; });
+    if (!n) return 0;
+    lot_runs += n; g_gfx.mscal += n; g_vu_static += n; g_gfx.kicks += n;
+    if (!(n & 1)) { vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0); }          /* la metà dell'ultimo lotto */
+    vu1.top = (u16)vif.tops; vu1.itop = (u16)vif.itops;
+    vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+    return size;
+}
 static void feed(const u8 *d, u32 n) {
     if (UNLIKELY(tile_n)) tile_out();
     if (g_no_lots && !g_lot_on && !g_vif_slow && !g_vu_slow && !g_unpack_slow) { feed_zatch(d, n); return; }

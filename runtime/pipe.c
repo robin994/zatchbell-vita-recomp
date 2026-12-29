@@ -92,7 +92,7 @@ static Ring to_vu, to_gs;
 static _Atomic u32 chains_out, chains_in;            /* liste spedite e lette per intero */
 static HostEvent *chain_ev;
 static _Atomic u32 lots_out, lots_in, lots_want;     /* pezzi fermi spediti per indirizzo, e già letti */
-static void chain_feed(void *u, const u8 *d, u32 n) { (void)u; vif1_feed_held(hw_chain_piece(d, n), n); }
+static void chain_feed(void *u, const u8 *d, u32 n) { (void)u; PART(1, 49, vif1_feed_held(hw_chain_piece(d, n), n)); }
 int pipe_chain_done(void) { return atomic_load(&chains_in) == atomic_load(&chains_out); }
 #ifdef PARTS
 volatile u32 g_section[2];
