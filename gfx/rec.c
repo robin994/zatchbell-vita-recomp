@@ -542,7 +542,7 @@ static u32 vertices(PkVertex *o, const GsState *s, const GsVertex *v, u32 n, flo
 static void once(u32 *seen, const char *what, u32 v) { if (!*seen) { *seen = 1; rt_log("backend: %s non gestito (%x)", what, v); } }
 
 /* ---- strisce per la GPU ---- */
-static struct { const HwMesh *m; const HwParams *p; const HwRef *r; int kind; } hw;       /* il lotto fermo in arrivo (zlots.c) */
+static struct { const HwMesh *m; const HwParams *p; const HwRun *r; int kind; } hw;       /* il lotto fermo in arrivo (zlots.c) */
 static void hw_bones(void) {
     if (hw.kind == ZK_RIGID || (hw_last.bone_pack == pack_no && hw_last.bone_ver == g_palette.ver)) return;
     memcpy(pk->bone[pk->nbone], g_palette.m, g_palette.n * sizeof *pk->bone);
@@ -559,18 +559,18 @@ static void copy_ahead(void *d, const void *s, size_t n) {
     for (; n >= 32; n -= 32, o += 32, p += 32) { if (g_ahead) __builtin_prefetch(p + 160); uint8x16_t a = vld1q_u8(p), b = vld1q_u8(p + 16); vst1q_u8(o, a); vst1q_u8(o + 16, b); }
     memcpy(o, p, n);
 }
-static int hw_inside(float su, float sv, const u8 in[2]) {
-    float box[4] = { 9e9f, -9e9f, 9e9f, -9e9f };
-    if (!in[0] && !in[1]) return 1;
-    for (int k = 0; k < 4; k++) widen(box, (hw.r->box[k & 1] + hw.p->u[6][1]) * su, (hw.r->box[2 + (k >> 1)] + hw.p->u[6][2]) * sv);
-    return box_in(box, in);
-}
+/* Le texture prese da un bersaglio piccolo vogliono UV dentro il riquadro: di un lotto fermo non si sanno, e si passa dalla copia. */
+static int hw_inside(float su, float sv, const u8 in[2]) { (void)su; (void)sv; return !in[0] && !in[1]; }
 static u32 hw_lo, hw_hi;                                                 /* la sua alfa */
 static u8 hw_cull(void) { return hw.kind == ZK_LINE ? 1 : hw.m->what & HW_CULL_BACK ? 1 : hw.m->what & HW_CULL_FRONT ? 2 : 0; }
-static void hw_append(PkCmd *c) { copy_ahead(&pk->index[pk->nindex], hw.r->index, hw.r->ni * sizeof(u16)); c->d.count += hw.r->ni; pk->nindex += hw.r->ni; }
+static void hw_copy(PkCmd *c, const u32 (*r)[2], u32 nr, u32 bank) {
+    const u16 *const x = lots_index(bank);
+    for (u32 k = 0; k < nr; k++) { copy_ahead(&pk->index[pk->nindex], x + r[k][0], r[k][1] * sizeof(u16)); pk->nindex += r[k][1]; c->d.count += r[k][1]; }
+}
+static void hw_append(PkCmd *c) { hw_copy(c, hw.r->r, hw.r->nr, hw.r->bank); }
 /* Le sagome nere aspettano la fine del personaggio: una per lotto, in mezzo ai lotti, erano due disegni ciascuna. Copiano il comando dei lotti accesi. */
 enum { LATER = 1024 };
-static struct { u32 n, ni; PkCmd c; struct { const u16 *index; u32 ni, bank; } r[LATER]; } later;
+static struct { u32 n, ni; PkCmd c; struct { u32 r[1][2], bank; } r[LATER]; } later;
 static int hw_ran;                                                       /* l'ultimo lotto è andato nel pacchetto come riferimento */
 static void hw_lines(void) {
     const u32 n = later.n;
@@ -580,7 +580,7 @@ static void hw_lines(void) {
         PkCmd *c = NULL;
         for (u32 k = 0; k < n; k++) if (later.r[k].bank == b) {
             if (!c) { c = &pk->cmd[pk->ncmd++]; *c = later.c; c->d.hw = ZK_LINE; c->d.cull = 1; c->d.first = pk->nindex; c->d.count = 0; c->d.bank = (u8)(b + 1); g_rec.draws++; }
-            copy_ahead(&pk->index[pk->nindex], later.r[k].index, later.r[k].ni * sizeof(u16)); c->d.count += later.r[k].ni; pk->nindex += later.r[k].ni;
+            hw_copy(c, later.r[k].r, 1, b);
         }
     }
     hw_last.ok = 0; prev_ok = 0;
@@ -600,13 +600,14 @@ static void hw_close(void) {
 /* Gli stessi conti dello shader, per i pochi casi in cui i vertici servono qui (composizioni piccole, maschere nell'alfa). paint: il colore non conta. */
 static u32 hw_soften(PkVertex *o, u16 *index, int kind, int cull, int paint) {
     const float (*u)[4] = hw.p->u;
-    const u32 n = hw.m->n; u32 ni = 0;
-    for (u32 k = 0; k < n; k++) {
-        const HwVertex *v = &hw.r->v[k];
+    const HwVertex *const bv = lots_bank(hw.r->bank); const HwSkin *const bs = lots_skin(hw.r->bank); const u16 *const bi = lots_index(hw.r->bank);
+    u32 n = 0, ni = 0;
+    for (u32 g = 0; g < hw.r->nr; g++) for (u32 q_ = 0; q_ < hw.r->r[g][1]; q_++, n++) {
+        const u32 k = n, i_ = bi[hw.r->r[g][0] + q_]; const HwVertex *v = &bv[i_];
         float p[3] = { v->x, v->y, v->z }, e[3], h[4], c[4]; const float ou = kind == ZK_LINE ? 0 : u[6][1], ov = kind == ZK_LINE ? 0 : u[6][2];
         for (int j = 0; j < 3; j++) e[j] = ((float)v->c[j] - 128) / 127;
         if (kind != ZK_RIGID) {
-            const HwSkin *s = &hw.r->skin[k]; const float (*a)[4] = g_palette.m[s->a], (*b)[4] = g_palette.m[s->b], w = (float)(s->hi << 8 | s->lo) / 65535;
+            const HwSkin *s = &bs[i_]; const float (*a)[4] = g_palette.m[s->a], (*b)[4] = g_palette.m[s->b], w = (float)(s->hi << 8 | s->lo) / 65535;
             float q[3], r[3];
             for (int j = 0; j < 3; j++) { float x[4]; for (int i = 0; i < 4; i++) x[i] = b[j][i] + (a[j][i] - b[j][i]) * w; q[j] = x[0] * p[0] + x[1] * p[1] + x[2] * p[2] + x[3]; r[j] = x[0] * e[0] + x[1] * e[1] + x[2] * e[2]; }
             for (int j = 0; j < 3; j++) { e[j] = r[j]; p[j] = q[j] + (kind == ZK_LINE ? r[j] * u[6][0] : 0); }
@@ -623,19 +624,18 @@ static u32 hw_soften(PkVertex *o, u16 *index, int kind, int cull, int paint) {
         } else for (int j = 0; j < 4; j++) c[j] = kind == ZK_LINE && j < 3 ? 0 : (float)v->c[j] * u[5][j];
         for (int j = 0; j < 4; j++) o[k].c[j] = (u8)(paint >= 0 ? (float)paint : c[j] > 255 ? 255 : c[j]);
     }
-    static u16 all[768];
-    for (u32 k = 0, m = hw_strip(all, hw.r->f, n, 0); k < m; k += 3) {
-        const PkVertex *a = &o[all[k]], *b = &o[all[k + 1]], *c = &o[all[k + 2]];
+    for (u32 k = 0; k + 2 < n; k += 3) {
+        const PkVertex *a = &o[k], *b = &o[k + 1], *c = &o[k + 2];
         if (a->w <= 0 || b->w <= 0 || c->w <= 0) continue;
         const float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);           /* y in giù */
         if ((cull == 1 && area > 0) || (cull == 2 && area <= 0)) continue;
-        memcpy(&index[ni], &all[k], 6); ni += 3;
+        for (u32 j = 0; j < 3; j++) index[ni++] = (u16)(k + j);
     }
     return ni;
 }
 static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi);
 static void hw_by_cpu(const GsState *s, int paint, u32 lo, u32 hi) {
-    static PkVertex sv_[256]; static u16 si[768];
+    static PkVertex sv_[RUN_INDEX]; static u16 si[RUN_INDEX];
     const HwMesh *const m = hw.m; const int toon = hw.kind == ZK_TOON, cull = hw_cull(); u32 ni;
     ni = hw_soften(sv_, si, hw.kind, cull, paint); hw.m = NULL;
     if (ni) batch(s, NULL, m->n, sv_, si, ni, lo, hi);
@@ -786,7 +786,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     }
     if (hw.m) {
         need(0, 0, 64);
-        if (pk->nindex + n * 6 > PK_INDEX) { rec_finish(); need(0, 0, 64); }
+        if (pk->nindex + n * 2 > PK_INDEX) { rec_finish(); need(0, 0, 64); }
         hw_uniform(); hw_bones();
         if (hw.kind != ZK_RIGID) { d.d.bone = (u16)hw_last.bone; d.d.nbone = (u8)g_palette.n; }
         d.d.hw = (u8)hw.kind; d.d.cull = hw_cull(); d.d.uni = (u16)hw_last.uni; d.d.bank = (u8)(hw.r->bank + 1);
@@ -871,11 +871,11 @@ static void hw_put(const GsState *s, int kind, int same, u32 lo, u32 hi) {
     const HwMesh *const m = hw.m;
     hw.kind = kind; hw_ran = 0;
     if (same && hw_last.ok && pk && hw_last.pack == pack_no && hw_last.cmd + 1 == pk->ncmd && pk->ncmd + 32 + (twice.on ? pk->ncmd + 32 - twice.first : 0) < PK_CMDS && pk->nuni < PK_UNI && pk->nbone + BONES <= PK_BONES
-        && pk->nindex + later.ni + m->n * 6 <= PK_INDEX && lo >= hw_last.lo && hi <= hw_last.hi && hw_inside(hw_last.su, hw_last.sv, hw_last.in)) {
+        && pk->nindex + later.ni + m->n * 2 <= PK_INDEX && lo >= hw_last.lo && hi <= hw_last.hi && hw_inside(hw_last.su, hw_last.sv, hw_last.in)) {
         PkCmd *c = &pk->cmd[hw_last.cmd];
         const u8 cull = hw_cull(), bank = (u8)(hw.r->bank + 1);
         hw_uniform(); hw_bones();
-        if (later.n && (later.n == LATER || later.c.d.uni != hw_last.uni || (kind != ZK_RIGID && later.c.d.bone != hw_last.bone))) {      /* le sagome in attesa vogliono le costanti di prima */
+        if (later.n && (later.n + RUN_MAX > LATER || later.c.d.uni != hw_last.uni || (kind != ZK_RIGID && later.c.d.bone != hw_last.bone))) {      /* le sagome in attesa vogliono le costanti di prima */
             const PkCmd keep = *c;
             hw_lines();
             hw_last.ok = 1; hw_last.cmd = pk->ncmd++; g_rec.draws++;
@@ -890,8 +890,7 @@ static void hw_put(const GsState *s, int kind, int same, u32 lo, u32 hi) {
         hw_ran = 1;
     } else { hw_close(); hw_last.ok = 0; hw_lo = lo; hw_hi = hi; PART(0, 11, batch(s, NULL, m->n, NULL, NULL, 0, lo, hi)); }
 }
-static void rec_hw(const GsState *s, const HwMesh *m, const HwParams *p, const HwVertex *v, const u8 *f, const HwRef *r, int same, int fresh) {
-    (void)v; (void)f; (void)fresh;
+static void rec_hw(const GsState *s, const HwMesh *m, const HwParams *p, const HwRun *r, int same) {
     const int toon = (m->what & HW_TOON) != 0;
     u32 lo = m->alpha & 255, hi = m->alpha >> 8;
     if (toon) { if (lo > 128) lo = 128; if (hi < 128) hi = 128; }       /* la luce ha alfa 128, la sagoma la sua: vale per tutte e due */
@@ -906,10 +905,11 @@ static void rec_hw(const GsState *s, const HwMesh *m, const HwParams *p, const H
     if (paint >= 0) { hw_close(); hw_last.ok = 0; g_lots.painted++; hw_by_cpu(s, paint, lo, hi); return; }
     hw_put(s, hw.kind, same, lo, hi);
     if (toon && hw_ran) {
-        if (hw_last.ok && hw_last.calm && later.n < LATER) {
+        if (hw_last.ok && hw_last.calm && later.n + r->nr <= LATER) {
             if (!later.n) later.c = pk->cmd[hw_last.cmd];
             later.c.d.nbone = (u8)g_palette.n;
-            later.r[later.n].index = r->index; later.r[later.n].ni = r->ni; later.r[later.n++].bank = r->bank; later.ni += r->ni;
+            for (u32 k = 0; k < r->nr; k++) { later.r[later.n].r[0][0] = r->r[k][0]; later.r[later.n].r[0][1] = r->r[k][1]; later.r[later.n++].bank = r->bank; }
+            later.ni += r->ni;
         } else hw_put(s, ZK_LINE, 1, lo, hi);
     }
     hw.m = NULL;

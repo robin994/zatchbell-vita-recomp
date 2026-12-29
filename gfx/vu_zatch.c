@@ -296,7 +296,7 @@ int vu_zatch(Vu *v, u32 pc, const u8 *lent, u32 got) {
     if (skin && !(v->vi[8] & 1) && (M[0x107].w[0] & 0xffff) != 0x8000) return 0;      /* tra una passata e l'altra il gioco manda un pacchetto vuoto */
     if (lent && n >= 3 && (in->w[1] >> 14 & 1) && (in->w[1] >> 15 & 0x10f) == 0xc) {      /* un lotto fermo: lo trasforma la GPU */
         const int toon = skin && !(v->vi[8] & 1);
-        if (zlot(M, lent, n, skin, toon, v->vi[11] != 0, skin ? &M[0x105] : &v->vf[19], skin ? &M[0x104] : &v->vf[20])) { g_gfx.kicks += toon ? 2 : 1; v->pc = skin ? 0x1b9 : 0x9c; return 1; }
+        if (zlot(v, lent, n, skin, toon)) { g_gfx.kicks += toon ? 2 : 1; v->pc = skin ? 0x1b9 : 0x9c; return 1; }
     }
     /* pronti: solo le strisce sfumate con ST che dicono da sé il loro PRIM; le altre dal pacchetto, che gs.c sa leggere in ogni forma */
     const int ready = g_vu_ready && g_gif_link.ready && n >= 3 && (in->w[1] >> 14 & 1) && (in->w[1] >> 15 & 0x10f) == 0xc;

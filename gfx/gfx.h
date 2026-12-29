@@ -86,14 +86,24 @@ extern HwPalette g_palette; extern float g_move[8];                /* gli ultimi
 typedef struct { const HwVertex *v; const HwSkin *skin; const u8 *f; const u16 *index; u32 ni, bank, alpha, bones; float box[4], mid[3]; } HwRef;      /* mid: il centro dei vertici */
 void lots_init(void *(*alloc)(u32));
 void lots_image(void);
-int bank_put(const HwVertex *v, const HwSkin *skin, const u8 *f, u32 n, u32 alpha, HwRef *out, u32 *gen);
-int bank_alive(u32 b, u32 gen);
+int bank_put(const HwVertex *v, const HwSkin *skin, const u8 *f, u32 n, u32 *bank, u32 *first, u32 *ni, u32 *gen);
+const u16 *lots_index(u32 k);
+int bank_alive(u32 b, u16 gen);
 extern const u8 *g_stable_lo, *g_stable_hi;
 /* zlots.c */
-int zlot(const v128 *M, const u8 *p, u32 n, int skin, int toon, int cull, const v128 *tint, const v128 *fog);
+/* HW_REF di Zatch: una fila di lotti con lo stesso stato, come tratti { primo indice, quanti } di un banco. HwMesh.n: indici in tutto. */
+enum { RUN_MAX = 48, RUN_INDEX = 3072 };
+typedef struct { u32 bank, nr, ni, pad, r[RUN_MAX][2]; } HwRun;
+struct Vu;
+int zlot(const struct Vu *v, const u8 *p, u32 n, int skin, int toon);
+int zlot_fast(const struct Vu *v, u32 top, const u8 *p, u32 num);
+void zlot_ahead(const u8 *p);
+void zlots_flush(void);
+extern u32 g_zlot_const, g_zlot_bone;
+int vif1_pair(const u8 *code, const u8 *d, u32 n);       /* vif.c: un comando arrivato da solo e il pezzo dopo; 1 se era un lotto conosciuto ed è fatto */
 void zlots_image(void); void zlots_forget(void);
 extern int g_zlots_off;
-extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes; } g_zlots;
+extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes, runs, pieces; } g_zlots;
 const HwVertex *lots_bank(u32 k);
 const HwSkin *lots_skin(u32 k);
 extern _Atomic u32 g_bank_ver[LOT_BANKS];
@@ -113,7 +123,7 @@ typedef struct {
     void (*frame)(u64 pmode, u64 dispfb, u64 display, u64 bgcolor);
     void (*mesh)(const GsState *s, const PkVertex *v, u32 n, const u16 *index, u32 ni, u32 amin, u32 amax);   /* facoltativo: triangoli dal percorso nativo */
     /* facoltativo: una striscia per la GPU; same: niente è cambiato dall'ultima, salvo i parametri se fresh */
-    void (*hw)(const GsState *s, const HwMesh *m, const HwParams *p, const HwVertex *v, const u8 *flags, const HwRef *ref, int same, int fresh);
+    void (*hw)(const GsState *s, const HwMesh *m, const HwParams *p, const HwRun *run, int same);
     void (*probe)(const GsState *s, u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 w, u32 h);      /* il gioco rilegge un riquadro di profondità: quanta parte è vuota (0)? */
 } GsBackend;
 extern int g_probe_log;                                         /* prove: scrive ogni misura, per confrontare GPU e software */

@@ -37,6 +37,7 @@ static void ring_publish(Ring *r) {
 }
 /* Posto per un messaggio contiguo di n byte: intestazione da 16 e dati. */
 static u8 *ring_put(Ring *r, u32 type, u32 n) {
+    if (r == to_gs_) zlots_flush();                              /* prima la fila di lotti rimasta aperta */
     u32 need = 16 + ((n + 15) & ~15u);
     for (;;) {
         u32 at = r->wr % r->size, end = r->size - at, total = need > end ? end + need : need;
@@ -101,7 +102,7 @@ static u32 chain_sum[64], sum_bad, sum_all;
 static void sum_feed(void *u, const u8 *d, u32 n) { u32 h = *(u32 *)u; for (u32 k = 0; k + 4 <= n; k += 4) { u32 w; memcpy(&w, d + k, 4); h = (h ^ w) * 0x01000193u; h ^= h >> 15; } *(u32 *)u = h; }
 static void sum_check(u32 tadr, u32 n, const Moving *m, u32 nm) {
     u32 h = 0x811c9dc5u;
-    vif1_chain(tadr, m, nm, sum_feed, &h);
+    vif1_chain(tadr, m, nm, sum_feed, NULL, &h);
     if (h != chain_sum[n & 63] && ++sum_bad <= 20) rt_log("LISTA %u cambiata durante la lettura, %08x", n, tadr);
     if (++sum_all % 5000 == 0) rt_log("liste controllate %u, cambiate %u", sum_all, sum_bad);
 }
@@ -110,15 +111,15 @@ static void run_chain(const u8 *d) {                /* messaggio: indirizzo, qua
     memcpy(h, d, 8);
     const u8 *data = d + 16 + h[1] * 16;
     for (u32 k = 0; k < h[1]; k++) { memcpy(&m[k].at, d + 16 + k * 16, 8); m[k].copy = data; data += m[k].size; }
-    vif1_chain(h[0], m, h[1], chain_feed, NULL);                         /* la lista sta ferma finché non è finita */
-    vif1_release();
+    vif1_chain(h[0], m, h[1], chain_feed, vif1_pair, NULL);                         /* la lista sta ferma finché non è finita */
+    vif1_release(); zlots_flush();
     if (g_dma_defer == 2) sum_check(h[0], atomic_load(&chains_in), m, h[1]);
 }
 /* Un modello intero (gfx/models.c): la stessa sequenza che la logica avrebbe spedito nodo per nodo. */
 static void run_model(const Model *m) {
     if (!model_check(m, model_step(m))) {                        /* qualcosa è cambiato: si percorre la lista vera, e la logica ricomincia a impararla */
         model_spoil(m); g_models.live++;
-        vif1_chain(m->addr, NULL, 0, chain_feed, NULL);
+        vif1_chain(m->addr, NULL, 0, chain_feed, NULL, NULL);
         vif1_release();
         return;
     }
@@ -544,7 +545,7 @@ void pipe_lots_wait(void) {
 /* La lista resta dov'è: si aspetta solo che la precedente sia finita, perché il gioco sta per riusarne la memoria. */
 int pipe_chain(u32 tadr) {
     pipe_chain_wait();
-    if (g_dma_defer == 2) { u32 s = 0x811c9dc5u; vif1_chain(tadr, NULL, 0, sum_feed, &s); chain_sum[atomic_load(&chains_out) & 63] = s; }
+    if (g_dma_defer == 2) { u32 s = 0x811c9dc5u; vif1_chain(tadr, NULL, 0, sum_feed, NULL, &s); chain_sum[atomic_load(&chains_out) & 63] = s; }
     g_moving[0].size = atomic_load_explicit(&g_cards_seen, memory_order_relaxed);
     u32 h[2] = { tadr, g_moving_n }, size = 16 + h[1] * 16;
     for (u32 k = 0; k < h[1]; k++) size += g_moving[k].size;

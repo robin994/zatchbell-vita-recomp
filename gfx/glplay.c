@@ -71,7 +71,10 @@ static u8 *home; static u32 home_at;
 static struct { const u8 *d; u32 n; } piece[2][PIECES]; static u32 npiece[2];
 static u8 *loose[2]; static u32 nloose[2];
 static struct { u64 h; const u8 *d; u32 n; } homes[HOMES];
-void vif1_chain(u32 a, const Moving *m, u32 n, void (*f)(void *, const u8 *, u32), void *u) { (void)m; (void)n; for (u32 k = 0; k < npiece[a]; k++) f(u, piece[a][k].d, piece[a][k].n); }
+void vif1_chain(u32 a, const Moving *m, u32 n, void (*f)(void *, const u8 *, u32), int (*pair)(const u8 *, const u8 *, u32), void *u) {
+    (void)m; (void)n;
+    for (u32 k = 0; k < npiece[a]; k++) { if (pair && piece[a][k].n == 8 && k + 1 < npiece[a] && pair(piece[a][k].d, piece[a][k + 1].d, piece[a][k + 1].n)) { k++; continue; } f(u, piece[a][k].d, piece[a][k].n); }
+}
 static const u8 *settle(const u8 *d, u32 n) {
     u64 h = 0xcbf29ce484222325ull ^ n;
     for (u32 k = 0; k + 8 <= n; k += 8) { u64 v; memcpy(&v, d + k, 8); h = (h ^ v) * 0x100000001b3ull; h ^= h >> 29; }
@@ -141,7 +144,7 @@ play:
     { extern u64 g_vu_changes, g_vu_lookups, g_vu_kernel_runs, g_vu_bails, g_vu_static; printf("VU: programmi caricati %llu, kernel cercati %llu, eseguiti %llu, avvii %llu, ripieghi %llu\n", g_vu_changes, g_vu_lookups, g_vu_kernel_runs, g_vu_static, g_vu_bails); }
     printf("riferimenti %u, copiate %u (%u MB); canale 2: %u, %u (%u MB)\n", g_refs.refs, g_refs.sent, g_refs.bytes >> 20, g_refs3.refs, g_refs3.sent, g_refs3.bytes >> 20);
     printf("pezzi fermi %u, vertici riusati %u volte, lotti convertiti %u (%u vertici), banchi riusati %u, cambiati %u, instabili %u, senza posto %u, dipinti %u, controllati %u di cui sbagliati %u, strada breve %u, riscritti %u\n", g_lots.still, g_lots.hits, g_lots.built, g_lots.verts, g_lots.recycled, g_lots.changed, g_lots.changing, g_lots.full, g_lots.painted, g_lots.checked, g_lots.wrong, g_lots.quick, g_lots.written);
-    printf("ZLOTS lotti %u, vertici %u, convertiti %u, cambiati %u, rifiutati %u, senza posto %u, costanti %u, ossa %u, tavolozze %u\n", g_zlots.hits, g_zlots.verts, g_zlots.built, g_zlots.changed, g_zlots.refused, g_zlots.full, g_zlots.params, g_zlots.bones, g_zlots.palettes);
+    printf("ZLOTS lotti %u, vertici %u, convertiti %u, cambiati %u, rifiutati %u, senza posto %u, costanti %u, ossa %u, tavolozze %u, file %u, tratti %u\n", g_zlots.hits, g_zlots.verts, g_zlots.built, g_zlots.changed, g_zlots.refused, g_zlots.full, g_zlots.params, g_zlots.bones, g_zlots.palettes, g_zlots.runs, g_zlots.pieces);
     printf("catene alla GPU %u, vertici %u, costanti nuove %u\n", g_chains.lots, g_chains.verts, g_chains.fresh);
     printf("intermedie %u, stacchi %u, matrici %u trovate %u (girate %u), ossa %u trovate %u, riabbinate %u\n", g_smoothed.images, g_smoothed.cuts, g_smoothed.uni, g_smoothed.uni_found, g_smoothed.spun, g_smoothed.bone, g_smoothed.bone_found, g_smoothed.swapped);
     printf("vertici nativi %u, lenti %u\n", g_gfx.fast, g_gfx.slow);

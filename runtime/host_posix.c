@@ -136,7 +136,7 @@ int __attribute__((weak)) gfx_chain(u32 tadr) {
         static Moving mv[KEEP][MOVING]; Moving *m = mv[(chain_n - 1) % KEEP]; const u32 nm = getenv("SENZACOPIE") ? 0 : g_moving_n;      /* come pipe_chain */
         g_moving[0].size = g_cards_seen;
         for (u32 k = 0; k < nm; k++) { u8 *c = realloc((void *)(uintptr_t)m[k].copy, g_moving[k].size + 16); m[k] = (Moving){ g_moving[k].at, g_moving[k].size, c }; memcpy(c, mem_ptr(m[k].at, m[k].size), m[k].size); }
-        vif1_chain(tadr, m, nm, chain_note, s);
+        vif1_chain(tadr, m, nm, chain_note, NULL, s);
         if (getenv("FERMEZZA") && g_vblanks > 4700) {            /* quanta geometria resta uguale: stesso posto, stesso contenuto, contenuto altrove */
             static struct Known { u32 at, h, list; } known[1 << 18]; static u32 bulk[1 << 20]; static u32 tot[6], lists, hist[8]; static u64 by[6];
             lists++;

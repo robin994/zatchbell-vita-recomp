@@ -150,7 +150,7 @@ static const u8 *moved(u32 a, u32 size, const Moving *mv, u32 nmv, const u8 *liv
     if (c < MATERIALS_SIZE && c + size > atomic_load_explicit(&g_cards_seen, memory_order_relaxed)) atomic_store_explicit(&g_cards_seen, c + size, memory_order_relaxed);
     return live;
 }
-void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const u8 *d, u32 n), void *u) {
+void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const u8 *d, u32 n), int (*pair)(const u8 *code, const u8 *d, u32 n), void *u) {
     u32 asr[2] = { 0, 0 };
     const int tadr_tags = tadr & 1, tadr_tie = tadr >> 1 & 1;                /* nei bit bassi: TTE e TIE del canale */
     tadr &= ~15u;
@@ -172,10 +172,14 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         if (!g_ahead) { }
         else if (id == 5) { __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1))); __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1)) + 32); __builtin_prefetch(t + 16); __builtin_prefetch(t + 48); }
         else if (id == 1) { __builtin_prefetch(t + 16 + qwc * 16); __builtin_prefetch(t + 48 + qwc * 16); }
+        else if (id == 3 && pair) {                                         /* lotti in fila: le etichette sono contigue, si guarda due più in là */
+            __builtin_prefetch(t + 64);
+            u32 w; memcpy(&w, t + 32, 4); if (w >> 28 == 3) { memcpy(&w, t + 36, 4); if (w < RAM_SIZE) zlot_ahead(g_ram + w); }
+        }
         else if (id == 3) { __builtin_prefetch(t + 32); __builtin_prefetch(d); }
         /* dopo il tag i dati seguono di solito in memoria: un pezzo solo */
         if (!tags) { if (qwc) feed(u, d, qwc * 16); }                        /* CNK: TTE spento, i codici stanno nei dati */
-        else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
+        else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else if (!qwc || !pair || !pair(t + 8, d, qwc * 16)) { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
         if (tag >> 31 && tadr_tie) return;                                   /* irq + tie */
         switch (id) {
         case 0: case 7: return;

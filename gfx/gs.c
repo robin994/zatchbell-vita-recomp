@@ -508,8 +508,7 @@ void gif_hw(const u8 *d) {
     u64 off = R[0x18 + ctx()];
     if (off != off0 || fresh) { off0 = off; fresh = 1; par.u[8][3] = (float)(off & 0xffff); par.u[9][3] = (float)(off >> 32 & 0xfff0); }
     if (mvn || vbn) gs_flush();
-    if (m.what & HW_REF) { HwRef r; memcpy(&r, d, sizeof r); g_backend->hw(&st, &m, &par, r.v, r.f, &r, hw_open, fresh); }
-    else g_backend->hw(&st, &m, &par, (const HwVertex *)(const void *)d, d + m.n * sizeof(HwVertex), NULL, hw_open, fresh);
+    g_backend->hw(&st, &m, &par, (const HwRun *)(const void *)d, hw_open);
     hw_open = 1;
     g_gfx.batches++; g_gfx.fast += m.n;
 }

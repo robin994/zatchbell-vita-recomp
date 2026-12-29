@@ -93,7 +93,7 @@ static void held_cover(u32 at, u32 end) {
 }
 static void run(u32 pc) {
     if (pro.n) PART(1, 57, pro_flush());
-    lot_runs++;
+    lot_runs++; g_zlot_const++; g_zlot_bone++;
     g_gfx.mscal++;
     vu1.top = (u16)vif.tops;
     vu1.itop = (u16)vif.itops;
@@ -127,6 +127,7 @@ static u32 command(const u8 *p, u32 n) {
     } else if (cmd >= 0x60) { if (pro.n) pro_flush(); ctx_ver++; }
     else if (cmd && cmd != 7 && cmd != 0x20 && cmd != 0x10 && cmd != 0x11 && cmd != 0x13 && cmd != 0x50 && cmd != 0x51) ctx_ver++;
     if (cmd >= 0x60) {
+        g_zlot_const++; g_zlot_bone++;
         /* V3-32 di fila: le matrici, due o tre vettori per volta. Sono metà di tutti gli UNPACK, e il percorso generale costa più di loro. */
         if (cmd == 0x68 && vif.cl == vif.wl && num && !vif.mode && !g_unpack_slow) {
             u32 at = ((imm & 1023) + (imm >> 15 ? vif.tops : 0)) & 1023;
@@ -176,6 +177,7 @@ static u32 command(const u8 *p, u32 n) {
     }
 }
 static void feed(const u8 *d, u32 n);
+extern void (*g_vu_probe)(const Vu *, u32);
 static int held_on;                                                    /* il pezzo resta dov'è fino a vif1_release: un lotto in prestito può aspettare il suo avvio nel pezzo dopo */
 static void lent_write(void);
 void vif1_feed_held(const u8 *d, u32 n) { held_on = 1; feed(d, n); held_on = 0; }
@@ -230,6 +232,8 @@ void vif1_lot(const u8 *p, u32 n, u32 slot) {
  *    qualcun altro, se un altro comando tocca il suo posto, o se il pacchetto finisce prima dell'avvio. */
 int g_vif_slow;
 static void put(u32 at, const u8 *d, u32 q) {
+    if (at < 0x100) g_zlot_bone++;
+    if (at < 0x111 && at + q > 0x100) g_zlot_const++;
     float *o = mem1[at].f;
     for (; q >= 2; q -= 2, d += 32, o += 8) {
         if (g_ahead) __builtin_prefetch(d + 256);
@@ -308,6 +312,17 @@ static void feed_zatch(const u8 *d, u32 n) {
         memcpy(carry, d, n); carry_n = n; break;
     }
     if (!held_on) lent_write();                                         /* il pacchetto sta per sparire */
+}
+/* La strada breve: un lotto fermo già nella memoria della GPU, dal comando nell'etichetta DMA e dall'indirizzo dei dati. */
+int vif1_pair(const u8 *code, const u8 *d, u32 n) {
+    u32 w[2]; memcpy(w, code, 8);
+    const u32 num = w[1] >> 16 & 255;
+    if (w[0] || (w[1] & 0xff00ffff) != 0x6c008000 || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
+    if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !zlot_fast(&vu1, vif.tops, d, num)) return 0;
+    lot_runs++; g_gfx.mscal++; g_vu_static++; g_gfx.kicks++;
+    vu1.top = (u16)vif.tops; vu1.itop = (u16)vif.itops;
+    vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+    return 1;
 }
 static void feed(const u8 *d, u32 n) {
     if (g_no_lots && !g_lot_on && !g_vif_slow && !g_vu_slow && !g_unpack_slow) { feed_zatch(d, n); return; }

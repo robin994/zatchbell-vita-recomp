@@ -1,9 +1,13 @@
 /* zlots.c: i lotti fermi di Zatch, trasformati dalla GPU.
  *
  * In combattimento il 98% della geometria sta sempre allo stesso indirizzo con lo stesso contenuto; la VU la rileggeva dalla RAM (3,6 MB) e la
- * ricalcolava a ogni immagine. Qui un lotto visto due volte uguale passa in un banco della GPU (lots.c) e da lì al GS va solo un riferimento; lo
- * shader (hw_src in gl.c) fa i conti di vu_zatch.c con le costanti e le ossa di adesso.
- * A ogni arrivo si rileggono il tag e un ottavo delle righe, a turno: se cambia qualcosa si torna alla strada della CPU.
+ * ricalcolava a ogni immagine. Qui un lotto visto due volte uguale passa in un banco della GPU (lots.c) con i suoi indici; lo shader (hw_src in
+ * gl.c) fa i conti di vu_zatch.c con le costanti e le ossa di adesso.
+ *   - Sono 5000-7000 lotti a immagine, da sei vertici l'uno: costa il lotto, non i vertici. Al GS vanno file intere di lotti con lo stesso stato
+ *     (HwRun), quasi sempre un solo tratto di indici perché nel banco stanno nell'ordine in cui il modello li manda.
+ *   - Un lotto conosciuto si riconosce dall'indirizzo, senza leggerne il tag (zlot_fast). A ogni immagine se ne rilegge una riga di cache su
+ *     sedici, a turno: se cambia qualcosa si torna alla strada della CPU.
+ *   - Costanti e ossa si confrontano solo se vif.c ha scritto in quella parte della memoria VU (g_zlot_const, g_zlot_bone).
  * Le ossa: ogni lotto ne usa poche e il gioco le carica un po' per volta. La tavolozza cresce finché un osso già usato non cambia; solo allora se ne
  * comincia un'altra, così un personaggio intero sta in un disegno solo. */
 #include "vu_neon.h"
@@ -11,21 +15,24 @@
 #include "lots.h"
 #include "runtime.h"
 
-enum { SLOTS = 1 << 14, WAYS = 4, TIRED = 6, REST = 240 };
+enum { SLOTS = 1 << 15, WAYS = 4, PHASES = 16, TIRED = 6, REST = 240 };
+enum { NEW, SEEN, LIVE, SURE };                                   /* SURE: visto anche che dopo il lotto c'è soltanto il suo avvio */
+/* Due righe di cache: la prima serve a disegnare, la seconda a controllare. */
 typedef struct {
-    const u8 *p; u16 n, bone_hi; u8 kind, turn, missed, live; u32 sum, seen;
-    u16 part[8]; u32 gen; u64 used;
-    HwRef ref;
-} __attribute__((aligned(32))) Lot;
-static Lot lots[SLOTS];
+    u32 at; u8 n, kind, missed, state; u16 gen, seen; u32 first;   /* at: posto nella RAM, più uno; first: primo indice nel banco, o l'impronta finché si impara */
+    u16 ni, alpha, prim; u8 bank, turned; u64 used;
+    u16 part[PHASES];
+} __attribute__((aligned(64))) Lot;
+static Lot lots[SLOTS + WAYS];
 struct ZlotStats g_zlots;
 int g_zlots_off;                                                  /* prove: gpu=0, tutto dalla CPU */
+u32 g_zlot_const = 1, g_zlot_bone = 1;                            /* versioni di 0x100-0x110 e delle ossa in memoria VU */
 static u32 images;
 
 typedef union { float f[4]; u32 w[4]; } __attribute__((packed, aligned(4), may_alias)) Q;
 static u16 part_of(const u8 *d, u32 size, u32 phase) {
-    uint32x4_t a = vld1q_u32((const u32 *)(const void *)d);
-    for (u32 k = phase * 32; k + 16 <= size; k += 256) {
+    uint32x4_t a = vdupq_n_u32(0x9e3779b1u);
+    for (u32 k = phase * 32; k + 16 <= size; k += PHASES * 32) {
         a = vmlaq_n_u32(vld1q_u32((const u32 *)(const void *)(d + k)), a, 0x01000193u);
         if (k + 32 <= size) a = veorq_u32(vmlaq_n_u32(vld1q_u32((const u32 *)(const void *)(d + k + 16)), a, 0x85ebca77u), vshrq_n_u32(a, 15));
     }
@@ -45,7 +52,7 @@ static int build(Lot *l, const Q *in, u32 n, int skin, int toon) {
     HwVertex v[256]; HwSkin w[256]; u8 f[256];
     const Q *s = in + 1; const u32 each = skin ? 6 : 4; const int g = in->f[3] < 0;
     u32 lo = 255, hi = 0; u64 used = 0;
-    if (n > 256) return 0;
+    if (n > 34) return 0;
     for (u32 k = 0; k < n; k++, s += each) {
         if (s[1].f[2] != 1 || s[3].f[3] != 1) return 0;
         for (int j = 0; j < 4; j++) if (!(s[2].f[j] >= 0 && s[2].f[j] < 256)) return 0;
@@ -67,14 +74,16 @@ static int build(Lot *l, const Q *in, u32 n, int skin, int toon) {
         }
         f[k] = (u8)((k < 2 ? HV_SKIP : 0) | ((k & 1) != (u32)g ? HV_FLIP : 0));      /* il verso della prima faccia sta nel tag; poi si alterna */
     }
-    if (!bank_put(v, skin ? w : NULL, f, n, lo | hi << 8, &l->ref, &l->gen)) return -1;
-    l->used = used; l->bone_hi = (u16)(used ? 64 - __builtin_clzll(used) : 0);
+    u32 b, first, ni, gen;
+    if (!bank_put(v, skin ? w : NULL, f, n, &b, &first, &ni, &gen)) return -1;
+    l->bank = (u8)b; l->first = first; l->ni = (u16)ni; l->gen = (u16)gen; l->alpha = (u16)(lo | hi << 8); l->used = used;
     return 1;
 }
 /* Le costanti dell'ultimo lotto spedito, e le ossa della tavolozza aperta. */
-static struct { v128 m[17], tint, fog; int ok; } last;
-static u64 defined; static v128 bone[BONES][4];
-void zlots_forget(void) { last.ok = 0; defined = 0; }
+static struct { v128 m[17], tint, fog; int ok; u32 ver[2]; } last;      /* ver: a quale versione erano uguali, senza e con le luci */
+static u64 defined, checked; static u32 bone_ver; static v128 bone[BONES][4];
+static struct { HwMesh m; HwRun r; u32 lo, hi; float ta; } run;
+void zlots_forget(void) { zlots_flush(); last.ok = 0; last.ver[0] = last.ver[1] = 0; defined = 0; }
 void zlots_image(void) { images++; zlots_forget(); }
 static int same4(const v128 *a, const v128 *b, u32 n) {
     uint32x4_t d = vdupq_n_u32(0);
@@ -82,72 +91,135 @@ static int same4(const v128 *a, const v128 *b, u32 n) {
     const uint32x2_t h = vorr_u32(vget_low_u32(d), vget_high_u32(d));
     return !vget_lane_u64(vreinterpret_u64_u32(h), 0);
 }
-int zlot(const v128 *M, const u8 *p, u32 n, int skin, int toon, int cull, const v128 *tint, const v128 *fog) {
-    if (g_zlots_off || g_hw_off || !g_hw_sink.open || p < g_stable_lo || p >= g_stable_hi) return 0;
+static struct { HwParams par; u32 head[4]; struct { u32 id[4]; float r[3][4]; } b[BONES]; } extra;      /* ciò che la fila manda prima dei lotti */
+/* La fila aperta va al GS. La chiama anche chi sta per scrivere altro nella coda. */
+void zlots_flush(void) {
+    if (!run.r.ni) return;
+    const u32 params = run.m.what & HW_PARAMS ? sizeof extra.par : 0, bones = run.m.what & HW_BONES ? 16 + extra.head[0] * 64 : 0, nr = run.r.nr, size = 16 + nr * 8;
+    const u32 lo = (u32)((float)run.lo * run.ta), hi = (u32)((float)run.hi * run.ta);
+    run.m.n = run.r.ni; run.m.alpha = (lo > 255 ? 255 : lo) | (hi > 255 ? 255 : hi) << 8;
+    HwMesh m = run.m; HwRun r = run.r;
+    run.r.ni = 0;                                                 /* open() ripassa da qui */
+    u8 *o = g_hw_sink.open(&m, params + bones + size);
+    if (params) { memcpy(o, &extra.par, params); o += params; }
+    if (bones) { memcpy(o, extra.head, bones); o += bones; }
+    memcpy(o, &r, size);
+    g_hw_sink.done();
+    g_zlots.runs++; g_zlots.pieces += nr;
+}
+static void constants(const v128 *M, int skin, const v128 *tint, const v128 *fog, float ta) {
+    HwParams *const par = &extra.par;
+    /* z/w = 32768 + C/w, e il programma tiene solo z oltre 32784: si vede dove w ha il segno di C, che qui è negativo. Alla GPU serve w positiva. */
+    const float side = M[0x103].f[2] - 32768 * M[0x103].f[3] < 0 ? -1 : 1;
+    (void)skin;
+    for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) par->u[k][j] = M[0x100 + k].f[j] * side;
+    memcpy(par->u[4], fog, 16); memcpy(par->u[5], tint, 16); par->u[5][3] = ta;
+    par->u[6][0] = last.m[6].f[0]; par->u[6][1] = M[0x110].f[0]; par->u[6][2] = M[0x110].f[1]; par->u[6][3] = side;
+    memcpy(par->u[7], &last.m[12], 16); memcpy(par->u[8], &last.m[8], 16); memcpy(par->u[9], &last.m[9], 16); memcpy(par->u[10], &last.m[10], 16);
+    memcpy(par->u[11], &last.m[11], 16); memcpy(par->u[12], &last.m[13], 16); memcpy(par->u[13], &last.m[14], 16);
+    g_zlots.params++;
+}
+/* Aggiunge il lotto alla fila, con le costanti e le ossa che gli servono. */
+static void add(const Lot *l, const Vu *v, int skin, int toon) {
+    const v128 *const M = v->mem;
+    int fresh = 0;
+    if (last.ver[toon] != g_zlot_const) {
+        const v128 *const tint = skin ? &M[0x105] : &v->vf[19], *const fog = skin ? &M[0x104] : &v->vf[20];
+        fresh = !last.ok || !same4(last.m, M + 0x100, 4) || !same4(&last.m[16], M + 0x110, 1) || !same4(&last.tint, tint, 1) || !same4(&last.fog, fog, 1);
+        if (!fresh && toon) fresh = !same4(&last.m[6], M + 0x106, 1) || !same4(&last.m[8], M + 0x108, 7);
+        if (fresh) {
+            zlots_flush();
+            last.ok = 1; memcpy(last.m, M + 0x100, 4 * 16); if (toon) memcpy(&last.m[6], M + 0x106, 9 * 16); last.m[16] = M[0x110]; last.tint = *tint; last.fog = *fog;
+            run.ta = tint->f[3] * (skin ? 1 : M[0x110].f[3]);
+            constants(M, skin, tint, fog, run.ta);
+            last.ver[!toon] = 0;
+        }
+        last.ver[toon] = g_zlot_const;
+    }
+    u32 nnew = 0;
+    if (skin) {
+        if (bone_ver != g_zlot_bone) { bone_ver = g_zlot_bone; checked = 0; }
+        if (l->used & ~checked) {
+            int reset = !defined;
+            for (u64 b = l->used & defined & ~checked; b; b &= b - 1) { const u32 k = (u32)__builtin_ctzll(b); if (!same4(bone[k], M + 4 * k, 4)) { defined = 0; checked = 0; reset = 1; break; } }
+            if (l->used & ~defined) {
+                zlots_flush();
+                for (u64 b = l->used & ~defined; b; b &= b - 1) {        /* per righe */
+                    const u32 k = (u32)__builtin_ctzll(b);
+                    memcpy(bone[k], M + 4 * k, 64);
+                    const float32x4x4_t t = vld4q_f32(M[4 * k].f);
+                    extra.b[nnew].id[0] = k; vst1q_f32(extra.b[nnew].r[0], t.val[0]); vst1q_f32(extra.b[nnew].r[1], t.val[1]); vst1q_f32(extra.b[nnew].r[2], t.val[2]); nnew++;
+                }
+                extra.head[0] = nnew; extra.head[1] = (u32)reset;
+                g_zlots.bones += nnew; g_zlots.palettes += (u32)reset;
+                defined |= l->used;
+            }
+            checked |= l->used;
+        }
+    }
+    const u32 what = HW_REF | (skin ? HW_SKIN : 0) | (toon ? HW_TOON : 0) | (v->vi[11] ? HW_CULL_FRONT : 0), lo = l->alpha & 255, hi = l->alpha >> 8;
+    g_zlots.hits++; g_zlots.verts += l->n;
+    if (run.r.ni) {
+        u32 *const end = run.r.r[run.r.nr - 1];
+        if ((run.m.what & ~(u32)(HW_PARAMS | HW_BONES)) == what && run.m.prim == l->prim && run.r.bank == l->bank && run.r.ni + l->ni <= RUN_INDEX && (end[0] + end[1] == l->first || run.r.nr < RUN_MAX)) {
+            if (end[0] + end[1] == l->first) end[1] += l->ni; else { end[2] = l->first; end[3] = l->ni; run.r.nr++; }
+            run.r.ni += l->ni;
+            if (lo < run.lo) run.lo = lo;
+            if (hi > run.hi) run.hi = hi;
+            return;
+        }
+        zlots_flush();
+    }
+    run.m = (HwMesh){ what | (fresh ? HW_PARAMS : 0) | (nnew ? HW_BONES : 0), 0, l->prim, 0 };
+    run.r.bank = l->bank; run.r.nr = 1; run.r.ni = l->ni; run.r.r[0][0] = l->first; run.r.r[0][1] = l->ni; run.lo = lo; run.hi = hi;
+}
+INL u32 home(u32 at) { return (at >> 4) * 0x9e3779b1u >> 17; }
+void zlot_ahead(const u8 *p) {                                    /* il lotto che viene dopo: la sua scheda e la riga da controllare */
+    if (p < g_stable_lo || p >= g_stable_hi) return;
+    const Lot *const l = &lots[home((u32)(p - g_stable_lo))];
+    __builtin_prefetch(l); __builtin_prefetch((const u8 *)l + 32); __builtin_prefetch(p + (images & (PHASES - 1)) * 32);
+}
+/* Un lotto conosciuto: 1 se è fatto. num: quadword del lotto; dietro, nel pezzo, ci devono essere solo NOP, NOP, FLUSH e l'avvio. */
+int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
+    if (g_zlots_off || p < g_stable_lo || p >= g_stable_hi) return 0;
+    const int skin = v->pc == 0x1b9, toon = skin && !(v->vi[8] & 1);
+    const u32 at = (u32)(p - g_stable_lo), kind = 1u + (u32)skin + (u32)toon;
+    Lot *l = &lots[home(at)], *const e = l + WAYS;
+    while (l->at != at + 1 || l->kind != kind) if (++l == e) return 0;
+    if (l->state < LIVE || num != 1 + l->n * (skin ? 6u : 4u) || !bank_alive(l->bank, l->gen) || top + 0x89 + 3u * l->n > 1024) return 0;
+    if (toon && (v->mem[0x107].w[0] & 0xffff) != 0x8000) return 0;
+    const u32 t = images & (PHASES - 1);
+    if (t * 32 + 16 <= num * 16 && part_of(p, num * 16, t) != l->part[t]) return 0;      /* se ne occupa zlot() */
+    if (UNLIKELY(l->state == LIVE)) { u32 w[4]; memcpy(w, p + num * 16, 16); if (w[0] | w[1] || (w[2] != 0x10000000 && w[2] != 0x11000000 && w[2]) || w[3] != 0x17000000) return 0; l->state = SURE; }
+    l->seen = (u16)images;
+    add(l, v, skin, toon);
+    return 1;
+}
+int zlot(const Vu *v, const u8 *p, u32 n, int skin, int toon) {
+    if (g_zlots_off || !g_hw_sink.open || g_hw_off || p < g_stable_lo || p >= g_stable_hi) return 0;
     const Q *const in = (const Q *)(const void *)p;
-    const u32 size = 16 + n * (skin ? 96 : 64), kind = 1u + (u32)skin + (u32)toon;
-    const u32 at = ((u32)(uintptr_t)p >> 2) * 2654435761u >> 18 & ~3u;
-    Lot *l = NULL;
-    for (u32 k = 0; k < WAYS && !l; k++) if (lots[at + k].p == p && lots[at + k].kind == kind) l = &lots[at + k];
-    if (l && l->n == n && l->live && bank_alive(l->ref.bank, l->gen)) {
-        const u32 t = l->turn++ & 7;
-        if (part_of(p, size, t) != l->part[t]) { l->live = 0; l->missed++; l->sum = 0; l->seen = images; g_zlots.changed++; return 0; }
-        l->seen = images;
+    const u32 size = 16 + n * (skin ? 96 : 64), kind = 1u + (u32)skin + (u32)toon, at = (u32)(p - g_stable_lo);
+    Lot *const h = &lots[home(at)], *l = NULL;
+    for (u32 k = 0; k < WAYS && !l; k++) if (h[k].at == at + 1 && h[k].kind == kind) l = &h[k];
+    if (l && l->n == n && l->state >= LIVE && bank_alive(l->bank, l->gen)) {
+        const u32 t = images & (PHASES - 1);
+        l->seen = (u16)images;
+        if (t * 32 + 16 <= size && part_of(p, size, t) != l->part[t]) { l->state = NEW; l->missed++; g_zlots.changed++; return 0; }
     } else {
         if (!l) {
-            for (u32 k = 0; k < WAYS && !l; k++) if (!lots[at + k].p || images - lots[at + k].seen > 60) l = &lots[at + k];
+            for (u32 k = 0; k < WAYS && !l; k++) if (!h[k].at || (u16)(images - h[k].seen) > 60) l = &h[k];
             if (!l) { g_zlots.full++; return 0; }
-            *l = (Lot){ .p = p, .kind = (u8)kind };
+            memset(l, 0, sizeof *l); l->at = at + 1; l->kind = (u8)kind;
         }
-        if (l->missed >= TIRED) { if (images - l->seen < REST) return 0; l->missed = 0; }      /* cambia di continuo: si riprova ogni tanto */
-        l->seen = images;
-        const u32 h = whole(p, size);
-        if (l->sum != h || l->n != n) { if (l->n) l->missed++; l->sum = h; l->n = (u16)n; l->live = 0; return 0; }
-        const int ok = build(l, in, n, skin, toon);
+        if (l->missed >= TIRED) { if ((u16)(images - l->seen) < REST) return 0; l->missed = 0; }      /* cambia di continuo: si riprova ogni tanto */
+        l->seen = (u16)images;
+        const u32 sum = whole(p, size);
+        if (l->state != SEEN || l->first != sum || l->n != n) { if (l->state == SEEN) l->missed++; l->first = sum; l->n = (u8)n; l->state = SEEN; return 0; }
+        const int ok = n < 256 ? build(l, in, n, skin, toon) : 0;
         if (ok <= 0) { if (!ok) { l->missed = TIRED; g_zlots.refused++; } return 0; }      /* -1: per questa immagine basta conversioni */
-        for (u32 k = 0; k < 8; k++) l->part[k] = part_of(p, size, k);
-        l->live = 1; g_zlots.built++;
+        for (u32 k = 0; k < PHASES; k++) l->part[k] = part_of(p, size, k);
+        l->prim = (u16)(in->w[1] >> 15 & 0x7ff); l->state = LIVE; g_zlots.built++;
     }
-    /* costanti */
-    int fresh = !last.ok || !same4(last.m, M + 0x100, 4) || !same4(&last.m[16], M + 0x110, 1) || !same4(&last.tint, tint, 1) || !same4(&last.fog, fog, 1);
-    if (!fresh && toon) fresh = !same4(&last.m[6], M + 0x106, 1) || !same4(&last.m[8], M + 0x108, 7);
-    if (fresh) { last.ok = 1; memcpy(last.m, M + 0x100, 4 * 16); if (toon) memcpy(&last.m[6], M + 0x106, 9 * 16); last.m[16] = M[0x110]; last.tint = *tint; last.fog = *fog; }
-    /* ossa */
-    u32 nnew = 0, reset = 0; u8 which[BONES];
-    if (skin) {
-        for (u64 b = l->used & defined; b; b &= b - 1) { const u32 k = (u32)__builtin_ctzll(b); if (!same4(bone[k], M + 4 * k, 4)) { defined = 0; reset = 1; break; } }
-        if (!defined) reset = 1;
-        for (u64 b = l->used & ~defined; b; b &= b - 1) { const u32 k = (u32)__builtin_ctzll(b); which[nnew++] = (u8)k; memcpy(bone[k], M + 4 * k, 64); }
-        defined |= l->used;
-    }
-    const float ta = tint->f[3] * (skin ? 1 : M[0x110].f[3]);
-    const u32 lo = (u32)((float)(l->ref.alpha & 255) * ta), hi = (u32)((float)(l->ref.alpha >> 8 & 255) * ta);
-    const HwMesh m = { HW_REF | (fresh ? HW_PARAMS : 0) | (skin ? HW_SKIN : 0) | (toon ? HW_TOON : 0) | (nnew ? HW_BONES : 0) | (cull ? HW_CULL_FRONT : 0), n, in->w[1] >> 15 & 0x7ff, (lo > 255 ? 255 : lo) | (hi > 255 ? 255 : hi) << 8 };
-    u8 *o = g_hw_sink.open(&m, (fresh ? sizeof(HwParams) : 0) + (nnew ? 16 + nnew * 64 : 0) + sizeof(HwRef));
-    if (fresh) {
-        HwParams par;
-        /* z/w = 32768 + C/w, e il programma tiene solo z oltre 32784: si vede dove w ha il segno di C, che qui è negativo. Alla GPU serve w positiva. */
-        const float side = M[0x103].f[2] - 32768 * M[0x103].f[3] < 0 ? -1 : 1;
-        for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) par.u[k][j] = M[0x100 + k].f[j] * side;
-        memcpy(par.u[4], fog, 16); memcpy(par.u[5], tint, 16); par.u[5][3] = ta;
-        par.u[6][0] = last.m[6].f[0]; par.u[6][1] = M[0x110].f[0]; par.u[6][2] = M[0x110].f[1]; par.u[6][3] = side;
-        memcpy(par.u[7], &last.m[12], 16); memcpy(par.u[8], &last.m[8], 16); memcpy(par.u[9], &last.m[9], 16); memcpy(par.u[10], &last.m[10], 16);
-        memcpy(par.u[11], &last.m[11], 16); memcpy(par.u[12], &last.m[13], 16); memcpy(par.u[13], &last.m[14], 16);
-        memcpy(o, &par, sizeof par); o += sizeof par;
-        g_zlots.params++;
-    }
-    if (nnew) {
-        const u32 head[4] = { nnew, reset, 0, 0 };
-        memcpy(o, head, 16); o += 16;
-        for (u32 k = 0; k < nnew; k++, o += 64) {                         /* per righe */
-            const v128 *b = &bone[which[k]][0]; const u32 id[4] = { which[k], 0, 0, 0 }; float r[3][4];
-            for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) r[i][j] = b[j].f[i];
-            memcpy(o, id, 16); memcpy(o + 16, r, 48);
-        }
-        g_zlots.bones += nnew; g_zlots.palettes += reset;
-    }
-    memcpy(o, &l->ref, sizeof l->ref);
-    g_hw_sink.done();
-    g_zlots.hits++; g_zlots.verts += n;
+    add(l, v, skin, toon);
     return 1;
 }
