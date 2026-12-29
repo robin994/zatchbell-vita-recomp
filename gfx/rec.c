@@ -729,7 +729,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     u32 gain = 128;
     d.d.blend = BL_OFF;
     if (s->abe) switch (al) {
-        case 0x44: d.d.blend = lo >= 128 ? BL_OFF : BL_MIX; break;
+        case 0x44: d.d.blend = lo >= 127 ? BL_OFF : BL_MIX; break;           /* quasi tutto il mondo ha alfa 127: un centesimo di sfondo che non si vede, ma mescolando la GPU non può scartare i pixel coperti */
         case 0x48: d.d.blend = BL_ADD; break;
         case 0x42: d.d.blend = BL_SUB; break;
         case 0x58: d.d.blend = BL_ADD_DST; break;
