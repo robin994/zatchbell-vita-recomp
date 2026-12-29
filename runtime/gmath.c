@@ -55,3 +55,73 @@ void zm_sqrtf(Ctx *c) {
     q += x > (u64)m * m + m;
     c->f[0] = I2F(q);
 }
+/* 0x1d3968 e 0x1d32d0: l'angolo in gradi riportato tra -180 e 180, poi in radianti */
+INL float degrees(float a) {
+    a = a - (float)(s32)((u32)ps2_ftoi(ps2_div(a, 360)) * 360u);
+    if (a > 180) a = a - 360;
+    if (a < -180) a = a + 360;
+    return ps2_div(a * I2F(0x40490fdau), 180);
+}
+/* Quasi tutti gli oggetti girano degli stessi angoli (zero, quello della camera): il seno e il coseno di un angolo già visto si ripescano. */
+typedef struct { u32 key, used; float s, k; } Angle;
+INL Angle angle(u8 *const ram, float deg, u32 minus) {
+    static Angle seen[2][256];
+    const u32 key = F2I(deg); Angle *const a = &seen[minus][(key ^ key >> 9 ^ key >> 17) & 255];
+    if (UNLIKELY(a->key != key || !a->used)) { const float r = degrees(deg); turn(ram, minus ? I2F(F2I(r) ^ 0x80000000u) : r, &a->s, &a->k); a->key = key; a->used = 1; }
+    return *a;
+}
+INL M4 times(const M4 *m, const M4 *f) {
+    M4 o;
+    for (u32 k = 0; k < 4; k++) { const VF v = f->r[k]; VF a = VMULK(m->r[0], v, 0); a = VMLAK(a, m->r[1], v, 1); a = VMLAK(a, m->r[2], v, 2); o.r[k] = VMLAK(a, m->r[3], v, 3); }
+    return o;
+}
+INL M4 load(u8 *const ram, u32 a) { const M4 m = { { RQ(a), RQ(a + 16), RQ(a + 32), RQ(a + 48) } }; return m; }
+INL void store(u8 *const ram, u32 a, const M4 *m) { WQ(a, m->r[0]); WQ(a + 16, m->r[1]); WQ(a + 32, m->r[2]); WQ(a + 48, m->r[3]); }
+INL M4 about_z(const Angle *a, const M4 *f) { const M4 m = { { v4(a->k, a->s, 0, 0), v4(0 - a->s, a->k, 0, 0), v4(0, 0, 1, 0), v4(0, 0, 0, 1) } }; return times(&m, f); }
+INL M4 about_x(const Angle *a, const M4 *f) { const M4 m = { { v4(1, 0, 0, 0), v4(0, a->k, a->s, 0), v4(0, 0 - a->s, a->k, 0), v4(0, 0, 0, 1) } }; return times(&m, f); }
+INL M4 about_y(const Angle *a, const M4 *f) { const M4 m = { { v4(a->k, 0, 0 - a->s, 0), v4(0, 1, 0, 0), v4(a->s, 0, a->k, 0), v4(0, 0, 0, 1) } }; return times(&m, f); }
+INL void shift(M4 *m, float x, float y, float z) { m->r[3] = VMASK(14, vaddq_f32(m->r[3], v4(x, y, z, 1)), m->r[3]); }
+/* 0x1da358: la matrice di un oggetto in 0x70000000. r4 = voce della lista da disegnare, r5 = spostamento, r6 = scala; la camera è a *0x3b99d0. */
+void zm_object(Ctx *c) {
+    RAM_BASE
+    const u32 e = A(0), d = A(1), z = A(2), obj = R32(e), cam = R32(0x3b99d0u), SP = 0x70000000u;
+    const Angle rx = angle(ram, RF(e + 0x10), 0), ry = angle(ram, RF(e + 0x14), 1), rz = angle(ram, RF(e + 0x18), 0);
+    const float x = RF(e + 4) + RF(d), y = RF(e + 8) + RF(d + 4), h = RF(e + 12) + RF(d + 8);
+    const M4 one = { { v4(1, 0, 0, 0), v4(0, 1, 0, 0), v4(0, 0, 1, 0), v4(0, 0, 0, 1) } };
+    M4 m;
+    if (R32(obj + 0x94)) { m = about_z(&rz, &one); m = about_x(&rx, &m); m = about_y(&ry, &m); store(ram, cam + 0x20, &m); }      /* le sole rotazioni: le luci */
+    const M4 size = { { v4(RF(e + 0x1c) * RF(z), 0, 0, 0), v4(0, RF(e + 0x20) * RF(z + 4), 0, 0), v4(0, 0, RF(e + 0x24) * RF(z + 8), 0), v4(0, 0, 0, 1) } };
+    m = about_z(&rz, &size); m = about_x(&rx, &m);
+    const u32 by = R32(e + 0x30);
+    if (!R8(e + 0x34) && !(R32(obj + 0xa0) & 0x10)) m = about_y(&ry, &m);
+    else {                                                   /* rivolto alla camera, attorno al suo centro */
+        const Angle back = angle(ram, 180, 0), look = angle(ram, RF(cam + 0x14), 1);
+        const float px = RF(obj + 0x60), py = RF(obj + 0x64), pz = RF(obj + 0x68);
+        if (!by) shift(&m, I2F(F2I(px) ^ 0x80000000u), I2F(F2I(py) ^ 0x80000000u), I2F(F2I(pz) ^ 0x80000000u));
+        m = about_y(&back, &m); m = about_y(&look, &m);
+        if (!by) shift(&m, px, py, pz);
+    }
+    shift(&m, x, y, h);
+    if (by) { const M4 p = load(ram, by); M4 q = p; q.r[3] = vsetq_lane_f32(1, q.r[3], 3); m = times(&m, &q); }
+    { const M4 v = load(ram, cam + 0x60); m = times(&v, &m); }
+    store(ram, SP, &m);
+    c->r[2].w[0] = SP; c->r[2].w[1] = 0;
+}
+#ifdef OBJECT_TEST
+void o_001da358(Ctx *c);
+void zm_object_test(Ctx *c) {
+    static u32 n, bad; static u8 before[64], mine[2][64]; RAM_BASE
+    const Ctx keep = *c; const u32 cam = R32(0x3b99d0u) + 0x20;
+    memcpy(before, ram + cam, 64); zm_object(c); memcpy(mine[0], g_spr, 64); memcpy(mine[1], ram + cam, 64);
+    memcpy(ram + cam, before, 64); *c = keep; o_001da358(c); n++;
+    if (memcmp(mine[0], g_spr, 64) || memcmp(mine[1], ram + cam, 64)) if (bad++ < 5) rt_log("OGGETTO %u diverso: by %x tipo %x", n, R32(keep.r[4].w[0] + 0x30), R32(R32(keep.r[4].w[0]) + 0xa0));
+    if (n % 50000 == 0) rt_log("OGGETTI %u diversi %u, legati %x", n, bad, R32(keep.r[4].w[0] + 0x30));
+}
+#endif
+/* 0x2333ec: memset */
+void zm_fill(Ctx *c) {
+    RAM_BASE const u32 a = A(0), n = A(2);
+    if (LIKELY(a < 0x2000000u && n <= 0x2000000u - a)) memset(ram + a, (int)(A(1) & 255), n);
+    else for (u32 k = 0; k < n; k++) W8(a + k, A(1));
+    c->r[2].w[0] = a; c->r[2].w[1] = SGN(a);
+}
