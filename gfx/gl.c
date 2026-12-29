@@ -380,7 +380,7 @@ static GLuint pbo;                                                      /* le os
 #endif
 static const HwParams *uni_; static const float (*bone_)[3][4];         /* le matrici in uso: quelle del pacchetto o le intermedie */
 #ifndef __vita__
-static u32 cover_[5][11][3], cover_top; static int cover_from, cover_n;            /* COPERTURA=N: dall'immagine N, una su quattro */ static PkCmd cover_c;
+static u32 cover_[5][12][3], cover_top; static int cover_from, cover_n;            /* COPERTURA=N: dall'immagine N, una su quattro */ static PkCmd cover_c;
 #endif
 static void draw(const PkCmd *c) {
     Rt *r = &rt[c->d.rt];
@@ -427,12 +427,12 @@ static void draw(const PkCmd *c) {
         cur.texid = id;
     }
     if (cur.blend != c->d.blend) {
-        static const GLenum f[11][2] = { { GL_ONE, GL_ZERO }, { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA }, { GL_SRC_ALPHA, GL_ONE }, { GL_SRC_ALPHA, GL_ONE }, { GL_DST_ALPHA, GL_ONE }, { GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA },
-            { GL_ONE, GL_ONE }, { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA }, { GL_ZERO, GL_ONE }, { GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA }, { GL_ONE, GL_ONE_MINUS_SRC_ALPHA } };
+        static const GLenum f[12][2] = { { GL_ONE, GL_ZERO }, { GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA }, { GL_SRC_ALPHA, GL_ONE }, { GL_SRC_ALPHA, GL_ONE }, { GL_DST_ALPHA, GL_ONE }, { GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA },
+            { GL_ONE, GL_ONE }, { GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA }, { GL_ZERO, GL_ONE }, { GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA }, { GL_ONE, GL_ONE_MINUS_SRC_ALPHA }, { GL_ONE, GL_ONE } };
         if (!c->d.blend) glDisable(GL_BLEND);
         else {
             if (cur.blend <= 0) glEnable(GL_BLEND);
-            glBlendEquationSeparate(c->d.blend == BL_SUB ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, c->d.blend == BL_DATE_A ? GL_MIN : GL_FUNC_ADD);
+            glBlendEquationSeparate(c->d.blend == BL_SUB || c->d.blend == BL_SUB_ONE ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD, c->d.blend == BL_DATE_A ? GL_MIN : GL_FUNC_ADD);
             glBlendFuncSeparate(f[c->d.blend][0], f[c->d.blend][1], c->d.blend == BL_DATE_B ? GL_ZERO : GL_ONE, c->d.blend == BL_DATE_A ? GL_ONE : GL_ZERO);
         }
         cur.blend = c->d.blend;
@@ -626,7 +626,7 @@ static void alpha_mode(const Packet *const *p, u32 n) {
     }
 }
 static int all_black(const Packet *p, const PkCmd *c) {
-    if (alpha_read_ || (c->d.blend != BL_ONE && c->d.blend != BL_ADD && c->d.blend != BL_SUB) || c->d.zwrite || c->d.fog || c->d.probe) return 0;
+    if (alpha_read_ || (c->d.blend != BL_ONE && c->d.blend != BL_ADD && c->d.blend != BL_SUB && c->d.blend != BL_SUB_ONE) || c->d.zwrite || c->d.fog || c->d.probe) return 0;
     if (c->d.hw) return !(c->d.tint[0] | c->d.tint[1] | c->d.tint[2]);
     if (c->d.count > 3000) return 0;
     const u16 *const e = p->index + c->d.first;
@@ -643,7 +643,7 @@ static int no_veil(const Packet *p, u32 k) {
 #ifndef __vita__
 static void cover_out(void) {
     u32 all = 0; char b[800]; int k = 0;
-    for (int h = 0; h < 5; h++) for (int l = 0; l < 11; l++) for (int a = 0; a < 3; a++) if (cover_[h][l][a]) { all += cover_[h][l][a]; if (cover_[h][l][a] > 5000 && k < 700) k += snprintf(b + k, sizeof b - (size_t)k, " | h%d b%d a%d %.2f", h, l, a, cover_[h][l][a] / 522240.0); }
+    for (int h = 0; h < 5; h++) for (int l = 0; l < 12; l++) for (int a = 0; a < 3; a++) if (cover_[h][l][a]) { all += cover_[h][l][a]; if (cover_[h][l][a] > 5000 && k < 700) k += snprintf(b + k, sizeof b - (size_t)k, " | h%d b%d a%d %.2f", h, l, a, cover_[h][l][a] / 522240.0); }
     b[k] = 0; printf("COPERTURA %d schermi %.2f%s | grande h%d b%d a%d tex%x %.2f\n", cover_n, all / 522240.0, b, cover_c.d.hw, cover_c.d.blend, cover_c.d.atest, cover_c.d.tex, cover_top / 522240.0);
     memset(cover_, 0, sizeof cover_); cover_top = 0;
 }
@@ -815,9 +815,9 @@ void gl_bench(const Packet *p) {
         }
         rt_log("BANCO %-24s CPU %u.%02u ms, in tutto %u.%02u ms", T[k].what, (u32)(cpu / 5000), (u32)(cpu / 50 % 100), (u32)(all / 5000), (u32)(all / 50 % 100));
     }
-    { u32 n[6][2] = { { 0 } }, bl[11][3] = { { 0 } }; for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW) { const PkCmd *c = &p->cmd[k]; n[c->d.hw][0]++; n[c->d.hw][1] += c->d.count / 3; bl[c->d.blend][c->d.atest]++; }
+    { u32 n[6][2] = { { 0 } }, bl[12][3] = { { 0 } }; for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW) { const PkCmd *c = &p->cmd[k]; n[c->d.hw][0]++; n[c->d.hw][1] += c->d.count / 3; bl[c->d.blend][c->d.atest]++; }
       rt_log("BANCO disegni/triangoli: cpu %u/%u sagome %u/%u rigidi %u/%u fumetto %u/%u scheletro %u/%u", n[0][0], n[0][1], n[1][0], n[1][1], n[2][0], n[2][1], n[3][0], n[3][1], n[4][0], n[4][1]);
       for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW && !p->cmd[k].d.hw) { const PkCmd *c = &p->cmd[k]; const PkVertex *v = &p->vert[p->index[c->d.first]]; rt_log("BANCO %u: tex %x mescolanza %d indici %u, primo vertice %d,%d alfa %d, leggera %u", k, c->d.tex, c->d.blend, c->d.count, (int)v->x, (int)v->y, v->c[3], g_gl.light); }
-      for (int k = 0; k < 11; k++) if (bl[k][0] | bl[k][1] | bl[k][2]) rt_log("BANCO mescolanza %d: senza prova %u, >= %u, < %u", k, bl[k][0], bl[k][1], bl[k][2]); }
+      for (int k = 0; k < 12; k++) if (bl[k][0] | bl[k][1] | bl[k][2]) rt_log("BANCO mescolanza %d: senza prova %u, >= %u, < %u", k, bl[k][0], bl[k][1], bl[k][2]); }
     g_gl_test = old; benching = 0; forget();
 }

@@ -33,8 +33,37 @@ static u32 random_keys(void) {
     g_pad_sticks[0] = (dir >> 12 & 7) == 0 ? 0 : (dir >> 12 & 7) == 1 ? 0xff : 0x80;
     return t % 14 < 6 ? act[k & 7] : 0;
 }
+#ifndef __vita__
+/* Prove, AUTO=N[:seme]: da N in poi gioca da solo la storia. Schede dei combattenti: 0x3d4d00 + 0x450 * k, posto a +0x18 (2-3 miei, da 4 in su avversari),
+ * vita a +0x34. Tiene viva la mia squadra e lascia gli avversari a zero: cadono al primo colpo a segno. Fuori dagli scontri preme O e START. */
+static u32 auto_keys(void) {
+    static s32 from = -1; static u32 full[8], was; static u64 since;
+    if (from < 0) { const char *e = getenv("AUTO"); from = e ? atoi(e) : 0; if (e) { random_seed = strchr(e, ':') ? (u32)atoi(strchr(e, ':') + 1) + 1 : 1; random_at = ~0ull; } }
+    if (!from || g_vblanks < (u64)from) return 0;
+    u32 foes = 0, dead = 0, mine = 0, age = 0; char line[200]; int n = 0;
+    for (u32 k = 0; k < 8; k++) {
+        u32 a = 0x3d4d00 + 0x450 * k, slot = R32(a + 0x18);
+        if (R32(a) != 1 || R32(a + 8) != 0x3d32f0 || !R32(a + 0x20) || slot < 2 || slot > 9) { full[k] = 0; continue; }
+        s32 hp = (s32)R32(a + 0x34); age = R32(a + 4);
+        n += snprintf(line + n, sizeof line - (size_t)n, " %u:%d", slot, hp);
+        if (slot < 4) { mine++; if (hp > (s32)full[k]) full[k] = (u32)hp; if (age > 60) W32(a + 0x34, full[k]); }
+        else { foes++; if (hp < 0) dead++; else if (age > 500) W32(a + 0x34, 0); }
+    }
+    u32 now = !mine ? 0 : dead ? 2 : age > 200 ? 1 : 3;
+    if (now != was) { rt_log("AUTO %u: %s%s, dopo %u", (u32)g_vblanks, now == 0 ? "fuori" : now == 1 ? "scontro" : now == 2 ? "vinto" : "ingresso", n ? line : "", (u32)(g_vblanks - since)); was = now; since = g_vblanks; }
+    if (now == 1) { random_at = random_at == ~0ull ? g_vblanks : random_at; return 0; }
+    random_at = ~0ull; g_pad_sticks[0] = g_pad_sticks[1] = g_pad_sticks[2] = g_pad_sticks[3] = 0x80;
+    /* fermo da un pezzo: una barra già piena (GIÙ) o una domanda con "No" già scelto (SINISTRA) */
+    const u32 t = (u32)g_vblanks % 120, stuck = (u32)(g_vblanks - since);
+    if (stuck > 2000 && t >= 90 && t < 96) return stuck / 1000 % 4 == 3 ? 0x80 : stuck / 120 % 3 ? 0 : 0x40;
+    return t < 6 ? 0x2000 : t >= 60 && t < 66 && now != 2 ? 8 : 0;
+}
+#else
+static u32 auto_keys(void) { return 0; }
+#endif
 u32 keys_now(void) {
-    u32 on = random_seed && g_vblanks >= random_at ? random_keys() : 0;
+    u32 on = auto_keys();
+    on |= random_seed && g_vblanks >= random_at ? random_keys() : 0;
     for (int k = 0; k < nkeys; k++) {
         if (g_vblanks < keys[k].at) continue;
         u64 d = g_vblanks - keys[k].at;

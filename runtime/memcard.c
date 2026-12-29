@@ -118,7 +118,7 @@ static int get_dir(const char *pattern, int max, u8 *out) {
     size_t keep = strcspn(mask, "*?");
     /* come sulla scheda vera, una cartella elenca prima "." e ".." */
     int dots = !strcmp(mask, "*") && strcmp(dir, g_save_dir) ? 2 : 0;
-    for (int k = 0; (k < dots || (e = readdir(d))) && n < max; k++) {
+    for (int k = 0; (k < dots || (e = readdir(d))) && (max < 0 || n < max); k++) {
         const char *name = k < dots ? (k ? ".." : ".") : e->d_name;
         char p[640];
         struct stat st;
@@ -126,6 +126,7 @@ static int get_dir(const char *pattern, int max, u8 *out) {
         if (mask[keep] ? strncmp(name, mask, keep) != 0 : strcmp(name, mask) != 0) continue;
         snprintf(p, sizeof p, "%s/%s", dir, k < dots ? "" : name);
         if (stat(p, &st)) continue;
+        if (!out) { n++; continue; }                         /* solo il conto */
         u8 *o = out + 64 * n++;
         u32 size = S_ISDIR(st.st_mode) ? 0 : (u32)st.st_size;
         u16 attr = S_ISDIR(st.st_mode) ? 0x8427 : 0x8497;
@@ -141,7 +142,7 @@ void mc_call(u32 fno, const u8 *in, u8 *out, u32 out_size) {
     s32 res = 0;
     char path[320];
     const char *name = (const char *)in + 0x14;
-    if (g_trace & 1) rt_log("scheda: fn %x '%s'", fno, fno == 2 || fno >= 0xc ? name : "");
+    if (g_trace & 1) rt_log("scheda: fn %x '%s' %x %x %x %x %x", fno, (fno == 2 || fno >= 0xc) && fno != 0xfe ? name : "", g32(in, 0), g32(in, 4), g32(in, 8), g32(in, 12), g32(in, 16));
     switch (fno) {
     case 0xfe: {
         u32 v[3] = { 0, 0x20a, 0x20e };
@@ -164,8 +165,9 @@ void mc_call(u32 fno, const u8 *in, u8 *out, u32 out_size) {
         if (mode & 0x40) { res = mkdir(path, 0777) ? -4 : 0; break; }
         for (k = 0; k < 8 && files[k]; k++) {}
         if (k == 8) { res = -7; break; }
-        if (exists(path) && !(mode & 2)) { files[k] = fopen(path, "rb"); wr[k].path[0] = 0; }
-        else if (mode & 2) files[k] = write_open(k, path, mode);
+        /* Zatch crea i file col solo 0x200 (creazione), senza il 2 della scrittura */
+        if (exists(path) && !(mode & 0x202)) { files[k] = fopen(path, "rb"); wr[k].path[0] = 0; }
+        else if (mode & 0x202) files[k] = write_open(k, path, mode);
         res = files[k] ? k : -4;
         break; }
     case 0x03: {
@@ -202,8 +204,8 @@ void mc_call(u32 fno, const u8 *in, u8 *out, u32 out_size) {
         break; }
     case 0x0d: {
         s32 max = (s32)g32(in, 0xc);
-        u8 *p = max > 0 ? mem_ptr(g32(in, 0x10), (u32)max * 64) : NULL;
-        res = p ? get_dir(name, max, p) : -4;
+        u8 *p = max > 0 ? mem_ptr(g32(in, 0x10), (u32)max * 64) : NULL;   /* massimo -1 e nessuna tabella: quanti sono */
+        res = p ? get_dir(name, max, p) : max < 0 ? get_dir(name, -1, NULL) : -4;
         break; }
     case 0x0f: {
         struct stat st;

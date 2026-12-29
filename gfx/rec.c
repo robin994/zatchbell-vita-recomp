@@ -745,6 +745,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
         case 0x54: d.d.blend = BL_MIX_DST; break;
         case 0xa8: if (fix != 128) once(&w_blend, "FIX", fix); break;
         case 0x68: d.d.blend = BL_ONE; if (fix != 128) gain = fix; break;      /* Cs * FIX + Cd: FIX passa nel colore dei vertici */
+        case 0x62: d.d.blend = BL_SUB_ONE; if (fix != 128) gain = fix; break;  /* Cd - Cs * FIX: il fumo dei livelli 5 e 6 */
         case 0x01: d.d.blend = BL_INV; break;
         case 0x2a: break;                                                /* copia */
         default: once(&w_blend, "ALPHA", al);

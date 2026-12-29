@@ -118,6 +118,18 @@ static Place mixed(u64 voice, const Place *v, u64 text, const Place *t) {
     *PUSH(mixes, n_mixes, room_mixes) = (Mix){ voice, text, v->size, t->size };
     return (Place){ extent(0, n, (int)n_mixes), n, n * 2048, n * 2048 };
 }
+/* Le scene-titolo americane dei capitoli 2-14 chiamano l'immagine "psd_title/sNN_title", che nel gioco giapponese non esiste ("title_sNN"): senza
+ * cambiare il nome il gioco si chiude con "does not found". Scena letta intera e corretta in mix_build. */
+static Place renamed(u64 text, const Place *t) {
+    *PUSH(mixes, n_mixes, room_mixes) = (Mix){ text, 0, t->size, 0 };
+    return (Place){ extent(0, t->n, (int)n_mixes), t->n, t->room, t->size };
+}
+static void title_names(u8 *b, u32 size) {
+    for (u32 k = 0; size > 19 && k < size - 19; k++) if (!memcmp(b + k, "psd_title/s", 11) && !memcmp(b + k + 13, "_title", 6)) {
+        const u8 x = b[k + 11], y = b[k + 12];
+        memcpy(b + k + 10, "title_s", 7); b[k + 17] = x; b[k + 18] = y;
+    }
+}
 void lang_index(void) {
     if (!g_lang_ready) return;
     u32 car, size, kinds[4] = { 0 }, alone = 0;
@@ -137,7 +149,9 @@ void lang_index(void) {
         e->guest = a; e->kind = kind; kinds[kind]++; alone += !u;
         for (int k = 0; k < 4; k++) e->p[k] = p;
         Place q = u ? u->p : p;
-        q.at = extent(u ? uo : jo, q.n, 0);
+        const char *title = u && kind == TEXT ? strstr(s, "/title_s") : NULL;
+        if (title && !strcmp(title + 10, ".vo")) q = renamed(uo, &u->p);
+        else q.at = extent(u ? uo : jo, q.n, 0);
         if (kind == TEXT) e->p[1] = e->p[3] = q;
         else if (kind == VOICE) e->p[2] = e->p[3] = q;
         else { e->p[3] = q; e->p[1] = mixed(jo, &p, uo, &u->p); e->p[2] = mixed(uo, &u->p, jo, &p); }
@@ -235,7 +249,8 @@ static const u8 *mix_build(u32 k, u32 room) {
     u8 *a = malloc(m->nv), *b = malloc(m->nt);
     if (a && disc_read(m->voice, a, m->nv) == (int)m->nv) {
         u32 n = 0;
-        if (b && disc_read(m->text, b, m->nt) == (int)m->nt && scene_open(&v, a, m->nv) && scene_open(&t, b, m->nt)) n = scene_mix(&v, &t, done, room);
+        if (!m->nt) { memcpy(done, a, m->nv); title_names(done, m->nv); n = m->nv; }
+        else if (b && disc_read(m->text, b, m->nt) == (int)m->nt && scene_open(&v, a, m->nv) && scene_open(&t, b, m->nt)) n = scene_mix(&v, &t, done, room);
         if (!n) { rt_log("lingua: scena %u non mista", k); memset(done, 0, room); memcpy(done, a, m->nv); }
     }
     free(v.frame); free(t.frame); free(a); free(b);

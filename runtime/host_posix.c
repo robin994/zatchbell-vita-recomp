@@ -182,8 +182,19 @@ static void dump_screen(void) {
     }
 }
 void __attribute__((weak)) gfx_image(void) { dump_screen(); }
+/* Prove. ISTANTI=CARTELLA:v,v,...: la RAM a quei vblank. SCRIVI=ind:byte:valore:da-a[:se],...: tiene un valore in memoria (hex) tra due vblank; con "se" solo dove ora non è zero. */
+static void test_hooks(void) {
+    static int set; static char dir[300]; static u32 at[64], nat; static struct { u32 a, n, v, from, to, cond; } pk[32]; static u32 npk;
+    if (!set++) {
+        char *e = getenv("ISTANTI"); if (e) { char *b = strdup(e), *c = strchr(b, ':'); if (c) { *c = 0; snprintf(dir, sizeof dir, "%s", b); for (char *t = strtok(c + 1, ","); t && nat < 64; t = strtok(NULL, ",")) at[nat++] = (u32)atoi(t); } }
+        e = getenv("SCRIVI"); if (e) for (char *t = strtok(strdup(e), ","); t && npk < 32; t = strtok(NULL, ",")) { u32 c = 0; if (sscanf(t, "%x:%u:%x:%u-%u:%u", &pk[npk].a, &pk[npk].n, &pk[npk].v, &pk[npk].from, &pk[npk].to, &c) >= 5) pk[npk++].cond = c; }
+    }
+    for (u32 k = 0; k < npk; k++) if (g_vblanks >= pk[k].from && g_vblanks <= pk[k].to) { u8 *m = g_ram + (pk[k].a & (RAM_SIZE - 1)); u32 now = 0; memcpy(&now, m, pk[k].n); if (!pk[k].cond || now) memcpy(m, &pk[k].v, pk[k].n); }
+    for (u32 k = 0; k < nat; k++) if (g_vblanks == at[k]) { char f[400]; snprintf(f, sizeof f, "%s/ram.%05u", dir, at[k]); FILE *o = fopen(f, "wb"); if (o) { fwrite(g_ram, 1, RAM_SIZE, o); fclose(o); } }
+}
 void __attribute__((weak)) gfx_vblank(void) {
     g_pad_buttons = 0xffff & ~keys_now();
+    test_hooks();
     g_tick_us = host_usec();
     if (!g_frame_smooth || g_vblanks < 200) dump_screen();
     if (g_vblanks >= max_vblank) {
