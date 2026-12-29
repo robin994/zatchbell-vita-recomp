@@ -107,21 +107,97 @@ void zm_object(Ctx *c) {
     store(ram, SP, &m);
     c->r[2].w[0] = SP; c->r[2].w[1] = 0;
 }
-#ifdef OBJECT_TEST
-void o_001da358(Ctx *c);
-void zm_object_test(Ctx *c) {
-    static u32 n, bad; static u8 before[64], mine[2][64]; RAM_BASE
-    const Ctx keep = *c; const u32 cam = R32(0x3b99d0u) + 0x20;
-    memcpy(before, ram + cam, 64); zm_object(c); memcpy(mine[0], g_spr, 64); memcpy(mine[1], ram + cam, 64);
-    memcpy(ram + cam, before, 64); *c = keep; o_001da358(c); n++;
-    if (memcmp(mine[0], g_spr, 64) || memcmp(mine[1], ram + cam, 64)) if (bad++ < 5) rt_log("OGGETTO %u diverso: by %x tipo %x", n, R32(keep.r[4].w[0] + 0x30), R32(R32(keep.r[4].w[0]) + 0xa0));
-    if (n % 50000 == 0) rt_log("OGGETTI %u diversi %u, legati %x", n, bad, R32(keep.r[4].w[0] + 0x30));
-}
-#endif
 /* 0x2333ec: memset */
 void zm_fill(Ctx *c) {
     RAM_BASE const u32 a = A(0), n = A(2);
     if (LIKELY(a < 0x2000000u && n <= 0x2000000u - a)) memset(ram + a, (int)(A(1) & 255), n);
     else for (u32 k = 0; k < n; k++) W8(a + k, A(1));
     c->r[2].w[0] = a; c->r[2].w[1] = SGN(a);
+}
+/* 0x1dac00: le ossa di un personaggio. r4 = oggetto, r5 = dove scrivere; ogni animazione ha un fotogramma ogni due (32 byte a osso: quaternione e posto). */
+void f_0022c448(Ctx *c); void f_0022c370(Ctx *c); void f_0022c548(Ctx *c);
+INL float lib(Ctx *c, void (*f)(Ctx *), float x) { c->f[12] = x; f(c); return c->f[0]; }
+#define SINF(x) lib(c, f_0022c448, x)
+#define COSF(x) lib(c, f_0022c370, x)
+#define ACOSF(x) lib(c, f_0022c548, x)
+typedef struct { VF q, p; } Joint;
+INL VF loose(u8 *const ram, u32 a) { return vreinterpretq_f32_u8(vld1q_u8(ram + (a & 0x1ffffff))); }      /* i dati sono allineati a 4 o a 8 */
+INL VF unit3(VF v) {                                         /* la libreria allunga a 1 le prime tre componenti e lascia stare la quarta */
+    VF s = vmulq_f32(v, v); s = vaddq_f32(vaddq_f32(s, VDUP(s, 1)), VDUP(s, 2));
+    return VMASK(14, vmulq_f32(v, vdupq_n_f32(ps2_div(1, ps2_sqrt(VLANE(s, 0))))), v);
+}
+static Joint between(Ctx *c, const Joint *from, const Joint *to, float t) {
+    const float pi = I2F(0x40490fdau), near_ = I2F(0x3d4cccccu);
+    VF a = unit3(from->q), b = unit3(to->q), d = vmulq_f32(a, b);
+    float s0, s1, w;
+    d = vaddq_f32(vaddq_f32(d, VDUP(d, 1)), VDUP(d, 2)); w = VLANE(d, 0);
+    if (w < 0) { a = vmulq_f32(a, vdupq_n_f32(-1)); w = I2F(F2I(w) ^ 0x80000000u); }
+    if (!(near_ < w + 1)) {
+        float f[4]; vst1q_f32(f, a);
+        s0 = SINF((0.5f - t) * pi);
+        b = v4(I2F(F2I(f[1]) ^ 0x80000000u), f[0], I2F(F2I(f[3]) ^ 0x80000000u), f[2]);
+        s1 = SINF(t * pi);
+    } else if (1 - w < near_) { s0 = 1 - t; s1 = t; }
+    else { const float o = ACOSF(w), k = ps2_div(1, SINF(o)); s0 = SINF(o * (1 - t)) * k; s1 = SINF(o * t) * k; }
+    const Joint r = { vaddq_f32(vmulq_f32(a, vdupq_n_f32(s0)), vmulq_f32(b, vdupq_n_f32(s1))), vmlaq_f32(vmulq_f32(to->p, vdupq_n_f32(t)), from->p, vdupq_n_f32(1 - t)) };
+    return r;
+}
+/* Da quaternione a rotazione, come fa il gioco: arcocoseno, asse e angolo in gradi, seno e coseno. Le animazioni girano in tondo sugli stessi
+ * fotogrammi: chi è già passato si ripesca, riconosciuto dai suoi quattro numeri. */
+typedef struct { u32 q[4]; float r[12]; } __attribute__((aligned(64))) Spin;
+static __attribute__((noinline)) void spin_new(Ctx *c, const float *q, float *to) {
+    const float o = ACOSF(q[3]), o2 = o + o, k = ps2_div(1, SINF(o2 * 0.5f)), pi = I2F(0x40490fdau);
+    const float deg = I2F(F2I(ps2_div(o2 * 180, pi)) ^ 0x80000000u), rad = ps2_div(deg * pi, 180);
+    const float sn = I2F(F2I(SINF(rad)) ^ 0x80000000u), cs = COSF(rad);
+    float v[4]; vst1q_f32(v, unit3(v4(q[0] * k, q[1] * k, q[2] * k, 1)));
+    const float x = v[0], y = v[1], z = v[2], xx = x * x, xy = x * y, xz = x * z, yz = y * z, zz = z * z, yy = y * y;      /* 0x1d2dc8: rotazione attorno a un asse */
+    const float R[12] = { xx + (1 - xx) * cs, xy - z * sn - xy * cs, xz + y * sn - xz * cs, 0,  xy + z * sn - xy * cs, yy + (1 - yy) * cs, yz - x * sn - yz * cs, 0,
+        xz - y * sn - xz * cs, yz + x * sn - yz * cs, zz + (1 - zz) * cs, 0 };
+    memcpy(to, R, sizeof R);
+}
+INL void spin(Ctx *c, VF v, M4 *r) {
+    static Spin seen[8192];
+    union { float f[4]; u32 u[4]; } q; vst1q_f32(q.f, v);
+    u32 h = (q.u[0] ^ q.u[1] * 5 ^ q.u[2] * 25 ^ q.u[3] * 125) * 0x9e3779b1u; Spin *const s = &seen[h >> 19];
+    if (UNLIKELY((s->q[0] ^ q.u[0]) | (s->q[1] ^ q.u[1]) | (s->q[2] ^ q.u[2]) | (s->q[3] ^ q.u[3]) || !(q.u[0] | q.u[1] | q.u[2] | q.u[3]))) { spin_new(c, q.f, s->r); memcpy(s->q, q.u, 16); }
+    r->r[0] = vld1q_f32(s->r); r->r[1] = vld1q_f32(s->r + 4); r->r[2] = vld1q_f32(s->r + 8);
+}
+void o_001dac00(Ctx *c);
+void zm_pose(Ctx *c) {
+    RAM_BASE
+    const u32 obj = A(0), bones = (u32)(s32)(s16)R16(obj + 0x90), tracks = R32(obj + 0xac), sp = c->r[29].w[0]; const s32 nt = (s32)R32(obj + 0xb4);
+    if (nt != 1) { o_001dac00(c); return; }                   /* più animazioni mescolate: nelle prove non è mai successo, resta l'originale */
+    u32 out = (A(1) + 15) & ~15u, bind = R32(obj + 0x94) + 4;
+    W32(out, 0x10000000u + (bones << 2)); W32(out + 4, 0); W32(out + 8, 0x11000000u); W32(out + 12, (bones << 2 & 255) << 16 | 0x6c000000u); W32(obj + 0xb0, out); out += 16;
+    struct { u32 a, b; float t, mix; } at[16];               /* gli stessi due fotogrammi per tutte le ossa */
+    const s32 n = nt > 16 ? 16 : nt;
+    for (s32 k = 0; k < n; k++) {
+        const u32 e = tracks + (u32)k * 16, h = R32(e), anim = h ? R32(h) : 0; const float when = RF(e + 4); const s32 count = (s16)R16(anim + 6), wide = (s16)R16(anim + 4);
+        s32 f = ps2_ftoi(when); at[k].t = when - (float)f;
+        if (R32(e + 8)) f = count ? f % count : f; else if (f >= count) f = count - 1;
+        const s32 g = count ? (f + 1) % count : f + 1;
+        at[k].a = anim + 8 + (u32)(wide * ((s32)((u32)f + ((u32)f >> 31)) >> 1)) * 32; at[k].b = anim + 8 + (u32)(wide * ((s32)((u32)g + ((u32)g >> 31)) >> 1)) * 32;
+        at[k].mix = RF(e + 12);
+    }
+    M4 r = { { v4(0, 0, 0, 0), v4(0, 0, 0, 0), v4(0, 0, 0, 0), v4(0, 0, 0, 1) } }, b = r, m = r;
+    Joint now = { v4(0, 0, 0, 0), v4(0, 0, 0, 0) }, last = now;
+    for (s32 j = 0; j < (s32)bones; j++, bind += 0x44, out += 64) {
+        for (s32 k = 0; k < n; k++) {
+            const u32 pa = at[k].a + (u32)j * 32, pb = at[k].b + (u32)j * 32;
+            __builtin_prefetch(ram + ((pa + 96) & 0x1ffffff)); if (pb != pa) __builtin_prefetch(ram + ((pb + 96) & 0x1ffffff));
+            if (at[k].t <= 0) { now.q = loose(ram, pa); now.p = loose(ram, pa + 16); }
+            else if (at[k].t >= 1) { now.q = loose(ram, pb); now.p = loose(ram, pb + 16); }
+            else { const Joint x = { loose(ram, pa), loose(ram, pa + 16) }, y = { loose(ram, pb), loose(ram, pb + 16) }; now = between(c, &x, &y, at[k].t); }
+            if (k) { if (at[k].mix <= 0) now = last; else if (!(at[k].mix >= 1)) now = between(c, &last, &now, at[k].mix); }
+            last = now;
+        }
+        spin(c, now.q, &r);
+        b.r[0] = loose(ram, bind); b.r[1] = loose(ram, bind + 16); b.r[2] = loose(ram, bind + 32); b.r[3] = loose(ram, bind + 48);
+        m = times(&r, &b);
+        m.r[3] = VMASK(14, vaddq_f32(m.r[3], now.p), m.r[3]);
+        store(ram, out, &m);
+    }
+    if ((s32)bones > 0) { store(ram, 0x70000000u, &m); store(ram, 0x70000040u, &r); store(ram, 0x70000080u, &b); }
+    W32(out, 0x60000000u); W32(out + 4, 0); W32(out + 8, 0); W32(out + 12, 0);
+    c->r[29].w[0] = sp; c->r[2].w[0] = out + 16; c->r[2].w[1] = 0;
 }

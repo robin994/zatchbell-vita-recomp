@@ -43,7 +43,8 @@
         "0x002281f8": "zm_turny",
         "0x0022d840": "zm_sqrtf",
         "0x001da358": "zm_object",
-        "0x002333ec": "zm_fill"
+        "0x002333ec": "zm_fill",
+        "0x001dac00": "zm_pose"
     },
     "frame": [],
     "cut": [],
