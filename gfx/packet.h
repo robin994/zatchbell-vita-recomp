@@ -58,6 +58,6 @@ void gl_run(const Packet *const *p, u32 n);                                     
 void gl_bench(const Packet *p);                                         /* prove: quanto costa alla GPU ogni cosa */
 extern u32 g_bench;                                                     /* pacchetto da mettere sul banco: sotto 30000 il primo da quel vblank, sopra il primo con almeno tanti indici; 0 mai */
 void gl_present(int rt);
-extern struct GlStats { u32 draws, scenes; u64 us[4]; } g_gl;           /* us: scambio, inizio scena, lettura della profondità, caricamento */
+extern struct GlStats { u32 draws, scenes, light; u64 us[4]; } g_gl;           /* us: scambio, inizio scena, lettura della profondità, caricamento */
 extern u32 g_gl_test;                                                    /* prove: 1 nessun disegno, 2 senza indici, 4 senza profondità letta, 8 attesa della GPU a ogni immagine, 16 niente texture nuove, 32 niente ritaglio, 64 niente bersagli piccoli */
 extern volatile u32 g_at[8];                                             /* scatola nera: 0 pacchetto GL, 1 comando, 2 operazione, 3 comandi, 4 GS, 5 VU, 6 vertici, 7 indici */

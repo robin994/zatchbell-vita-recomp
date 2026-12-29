@@ -572,6 +572,7 @@ static void gl_load(const Packet *p, int textures) {
 /* L'ordine dei disegni. La GPU a tasselli scarta da sola i pixel opachi coperti, ma non quelli ritagliati o mescolati: fra due barriere vanno prima gli
  * opachi (raggruppati per stato, così se ne cambia meno), poi i ritagliati, poi il resto com'era. Barriera: ciò che non guarda la profondità, che legge
  * l'alfa già scritta, che cambia bersaglio o ritaglio. */
+static int light_;                                                       /* la profondità di questa immagine non serve a nessuno (depth_mode) */
 static u16 order[PK_CMDS];
 static int stays(const PkCmd *c) {
     return c->op != OP_DRAW || !c->d.hw || c->d.ztest == ZT_ALWAYS || c->d.probe || c->d.lut || c->d.blend == BL_ADD_DST || c->d.blend == BL_MIX_DST || c->d.blend == BL_DATE_A || c->d.blend == BL_DATE_B || (c->d.tex != TEX_NONE && c->d.tex & TEX_RT);
@@ -602,6 +603,13 @@ static u32 arrange(const Packet *p) {
     return n;
 }
 int g_no_order;
+/* Il gioco chiude ogni immagine con un velo a schermo intero, per le dissolvenze: quasi sempre è del tutto trasparente. */
+static int no_veil(const Packet *p, u32 k) {
+    const PkCmd *const c = &p->cmd[k];
+    if (c->d.hw || c->d.blend != BL_MIX || c->d.tex != TEX_NONE || c->d.atest || c->d.count != 6 || k + 1 >= p->ncmd || p->cmd[k + 1].op != OP_FRAME || !light_ || g_gl_test & 1 << 26) return 0;
+    for (u32 q = 0; q < 6; q++) if (p->vert[p->index[c->d.first + q]].c[3]) return 0;
+    return 1;
+}
 static void gl_pass(const Packet *p, int again) {
     if (again) { cur.uni = -1; cur.bone = -1; cur.hw = -1; }              /* i buffer sono quelli, le matrici no */
     for (u32 k = 0; k < p->ncmd; k++) {
@@ -614,7 +622,7 @@ static void gl_pass(const Packet *p, int again) {
         const PkCmd *c = &p->cmd[k];
         g_at[1] = k; g_at[2] = c->op;
         switch (c->op) {
-        case OP_DRAW: if (!c->early && !(again && c->d.probe)) draw(c); break;
+        case OP_DRAW: if (!c->early && !(again && c->d.probe) && !no_veil(p, k)) draw(c); break;
         case OP_TEXTURE: break;
         case OP_TARGET: if (!c->early && !again) make_target(c); break;
         default: if (benching) break; { u64 t = host_usec(); gl_present(c->f.rt); g_gl.us[0] += host_usec() - t; }
@@ -622,6 +630,37 @@ static void gl_pass(const Packet *p, int again) {
     }
     { static int nf; char *e = getenv("CMDS"); int at = nf; nf += (int)p->end; if (e && at == atoi(e)) for (u32 k = 0; k < p->ncmd; k++) { const PkCmd *c = &p->cmd[k]; if (c->op == OP_DRAW) printf("%u rt%d%s tex%x lut%d bl%d at%d zt%d zw%d cm%d hw%d u%u b%u c%u k%u sc %d,%d,%d,%d n%u\n", k, c->d.rt, c->early ? "E" : "", c->d.tex, c->d.lut, c->d.blend, c->d.atest, c->d.ztest, c->d.zwrite, c->d.cmask, c->d.hw, c->d.uni, c->d.bone, c->d.cull, c->d.bank, c->d.sc[0], c->d.sc[1], c->d.sc[2], c->d.sc[3], c->d.count); else printf("%u op%d\n", k, c->op); } }
     g_at[2] = 200;
+}
+/* La profondità serve in memoria solo se qualcuno la rilegge (LUT) o se si torna su un bersaglio già lasciato. Di solito no: la prima cosa disegnata la
+ * riscrive tutta e alla fine dell'immagine non la guarda più nessuno. Caricarla e salvarla costa 4 MB di traffico a immagine. */
+static void depth_mode(const Packet *const *p, u32 n) {
+#ifdef __vita__
+    static u8 kept[RT_SLOTS + POOL]; static u32 when;                  /* 0: come l'ha creato make_target; 1: non si salva */
+    int left[RT_SLOTS + POOL] = { 0 }, first = -1, last = -1, keep = !p[n - 1]->end || g_gl_test & 1 << 27;
+    for (u32 j = 0; j < n && !keep; j++) for (u32 k = 0; k < p[j]->ncmd && !keep; k++) {
+        const PkCmd *const c = &p[j]->cmd[k];
+        if (c->op == OP_TARGET) { kept[c->r.rt] = 0; continue; }
+        if (c->op != OP_DRAW || c->early) continue;
+        const Rt *const r = &rt[c->d.rt];
+        if (c->d.lut || c->d.probe) keep = 1;
+        if (c->d.rt == last) continue;
+        if (last >= 0) left[last] = 1;
+        last = c->d.rt;
+        if (left[last]) keep = 1;
+        if (!r->deep) continue;
+        const PkVertex *const v = c->d.hw ? NULL : &p[j]->vert[p[j]->index[c->d.first]], *const w = c->d.hw ? NULL : &p[j]->vert[p[j]->index[c->d.first + c->d.count - 1]];
+        if (first >= 0 || !v || c->d.ztest != ZT_ALWAYS || !c->d.zwrite || c->d.atest || c->d.count != 6 || c->d.sc[0] || c->d.sc[1] || c->d.sc[2] < r->w || c->d.sc[3] < r->h) { keep = 1; break; }
+        float x0 = v->x, x1 = v->x, y0 = v->y, y1 = v->y; (void)w;
+        for (u32 q = 1; q < 6; q++) { const PkVertex *const e = &p[j]->vert[p[j]->index[c->d.first + q]]; if (e->x < x0) x0 = e->x; if (e->x > x1) x1 = e->x; if (e->y < y0) y0 = e->y; if (e->y > y1) y1 = e->y; }
+        if (x0 > 0 || y0 > 0 || x1 < r->w || y1 < r->h) keep = 1;
+        first = c->d.rt;
+    }
+    when = keep ? 0 : when + 1;
+    for (int k = 0; k < RT_SLOTS; k++) { const u8 want = first == k && when > 30; if (rt[k].fbo && rt[k].deep && kept[k] != want) { vglSetFramebufferStoreLoadMode(rt[k].fbo, !want, !want); kept[k] = want; } }
+    light_ = when > 30; g_gl.light += (u32)light_;
+#else
+    (void)p; (void)n;
+#endif
 }
 int g_smooth, g_smooth_steps = 2;
 static SmoothBase base[8];
@@ -638,6 +677,7 @@ void gl_run(const Packet *const *p, u32 n) {
     static int whole = 1;                                              /* il primo pacchetto comincia una scena */
     const int end = (int)p[n - 1]->end;
     int first = 1;
+    depth_mode(p, n);
     if (g_smooth && whole && end) {
         SmoothPose o;
         if (g_smooth == 1) { gl_scene(p, n, NULL, 1); first = 0; }       /* prova: due volte la stessa */
@@ -703,7 +743,7 @@ void gl_film(unsigned t) {
 void gl_bench(const Packet *p) {
     static const struct { u32 test; const char *what; } T[] = { { 0, "tutto" }, { 1, "niente" }, { 1 << 16, "in 32x32 pixel" }, { 512, "texture 8x8" }, { 1024, "senza mescolanze" }, { 2048, "senza prove alfa" },
         { 8192, "senza strisce" }, { 16384, "solo strisce" }, { 1 << 17, "senza sagome" }, { 1 << 18, "senza mescolanza+prova" }, { 1 << 19, "senza mescolanza sola" }, { 1024 | 2048, "solo opachi" }, { 1 << 21, "senza oggetti rigidi" },
-        { 1 << 22, "senza personaggi" }, { 1 << 23, "solo bersaglio grande" }, { 1 << 24, "precisione piena" }, { 1 << 25, "ordine del gioco" }, { 1 << 24 | 1 << 25, "tutti e due" }, { 0, "tutto" } };
+        { 1 << 22, "senza personaggi" }, { 1 << 23, "solo bersaglio grande" }, { 1 << 24, "precisione piena" }, { 1 << 25, "ordine del gioco" }, { 1 << 26, "col velo trasparente" }, { 0, "tutto" }, { 1 << 27, "profondità salvata" } };
     { u32 most = 0; for (u32 k = 0, n[RT_SLOTS + POOL] = { 0 }; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW && ++n[p->cmd[k].d.rt] > most) { most = n[p->cmd[k].d.rt]; bench_rt = p->cmd[k].d.rt; } }
     static u8 white[256];
     u32 old = g_gl_test;
@@ -733,6 +773,7 @@ void gl_bench(const Packet *p) {
     }
     { u32 n[6][2] = { { 0 } }, bl[11][3] = { { 0 } }; for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW) { const PkCmd *c = &p->cmd[k]; n[c->d.hw][0]++; n[c->d.hw][1] += c->d.count / 3; bl[c->d.blend][c->d.atest]++; }
       rt_log("BANCO disegni/triangoli: cpu %u/%u sagome %u/%u rigidi %u/%u fumetto %u/%u scheletro %u/%u", n[0][0], n[0][1], n[1][0], n[1][1], n[2][0], n[2][1], n[3][0], n[3][1], n[4][0], n[4][1]);
+      for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW && !p->cmd[k].d.hw) { const PkCmd *c = &p->cmd[k]; const PkVertex *v = &p->vert[p->index[c->d.first]]; rt_log("BANCO %u: tex %x mescolanza %d indici %u, primo vertice %d,%d alfa %d, leggera %u", k, c->d.tex, c->d.blend, c->d.count, (int)v->x, (int)v->y, v->c[3], g_gl.light); }
       for (int k = 0; k < 11; k++) if (bl[k][0] | bl[k][1] | bl[k][2]) rt_log("BANCO mescolanza %d: senza prova %u, >= %u, < %u", k, bl[k][0], bl[k][1], bl[k][2]); }
     g_gl_test = old; benching = 0; forget();
 }
