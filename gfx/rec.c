@@ -30,7 +30,7 @@ static PkCmd *cmd(int op) { PkCmd *c = &pk->cmd[pk->ncmd++]; memset(c, 0, sizeof
 
 /* ---- texture ---- */
 typedef struct { u32 key[2], ver, check; u64 hash; } Source;           /* un'immagine in memoria GS e il suo contenuto */
-typedef struct { u64 hash, pal; u32 form, last; u16 next, amin, amax, rim; } Tex;    /* rim: alfa più alto sul bordo, su 255 */
+typedef struct { u64 hash, pal; u32 form, last; u16 next, amin, amax, rim; u8 half; } Tex;    /* rim: alfa più alto sul bordo, su 255 */
 enum { NSOURCE = 2048, NHASH = 2048 };
 static Source sources[NSOURCE];
 static Tex texs[TEX_SLOTS];                                              /* lo slot 0 non si usa */
@@ -72,16 +72,18 @@ static u64 palette(const GsState *s, u32 psm, int fill) {               /* fill:
     return h;
 }
 /* L'alfa del GS vale 1 a 128: nelle texture e nei bersagli del backend 1 è 255. */
+static u32 half_;                                                       /* dell'ultima passata: pixel semitrasparenti ogni cento visibili */
 static void finish_alpha(u32 *p, u32 n, u16 *amin, u16 *amax) {
-    u32 lo = 255, hi = 0;
+    u32 lo = 255, hi = 0, mid = 0, some = 0;
     for (u32 k = 0; k < n; k++) {
         u32 a = p[k] >> 24;
         if (a < lo) lo = a;
         if (a > hi) hi = a;
+        some += a > 8; mid += a > 8 && a < 120;
         a = a >= 128 ? 255 : a * 2;
         p[k] = (p[k] & 0xffffff) | a << 24;
     }
-    *amin = (u16)lo; *amax = (u16)hi;
+    *amin = (u16)lo; *amax = (u16)hi; half_ = mid * 100 / (some + 1);
 }
 static u32 *new_texture(u32 slot, u32 w, u32 h) {
     PkCmd *c;
@@ -127,6 +129,7 @@ static u32 texture(const GsState *s) {
         const GsImage *m = gsmem_pending(bp, bw, (int)psm, (u32)w, (u32)h);
         if (m) gsmem_decode_linear(m, pal, o, ta); else gsmem_decode(bp, bw, (int)psm, w, h, pal, o, ta);
         finish_alpha(o, (u32)(w * h), &texs[k].amin, &texs[k].amax);
+        texs[k].half = (u8)half_;
         u32 rim = 0;
         for (int x = 0; x < w; x++) { u32 a = o[x] >> 24, b = o[(h - 1) * w + x] >> 24; rim = a > rim ? a : rim; rim = b > rim ? b : rim; }
         for (int y = 0; y < h; y++) { u32 a = o[y * w] >> 24, b = o[y * w + w - 1] >> 24; rim = a > rim ? a : rim; rim = b > rim ? b : rim; }
@@ -470,6 +473,8 @@ found:
 }
 
 /* ---- lotti ---- */
+enum { VEIL = 20 };
+int g_one_pass = 56;                                                   /* alfa minima, su 128; 0: due passate come il gioco */
 static int prev_ok;                                                     /* l'ultimo comando è un lotto a cui si può aggiungere */
 static struct { u32 pack, cmd, uni_pack, uni; int ok; u8 in[2]; u32 lo, hi; float su, sv, move[6]; int moved; u32 bone_pack, bone_ver, bone; int calm; } hw_last;                               /* l'ultima messa nel pacchetto */
 static struct { int rt; u32 drawn; } shown = { -1, 0 };
@@ -671,7 +676,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     float su = 1, sv = 1;
     Direct dir;
     const int flat2d = v && main_rt && (ztst == 1 || (s->fst && s->kind == 3));      /* i caratteri passano la prova della profondità, ma sono sprite */
-    int turned = 0, placed = 0, half = 0;
+    int turned = 0, placed = 0, half = 0, veil = 100;                    /* veil: quanto è fatta di sfumature la texture */
     Spot spot = { 0, 0, 0, 0 };
     u32 tmin = 128, tmax = 128;
     if (s->tme) {
@@ -718,11 +723,12 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
                 placed = 1; d.d.tex = (u16)(TEX_SLOTS + spot.page); d.d.wrap = 3; tmin = 0; tmax = spot.amax > 128 ? 255 : 128; src = 0;
             }
         }
-        if (src < 0) { u32 k = texture(s); d.d.tex = (u16)k; tmin = texs[k].amin; tmax = texs[k].amax; }
+        if (src < 0) { u32 k = texture(s); d.d.tex = (u16)k; tmin = texs[k].amin; tmax = texs[k].amax; veil = texs[k].half; }
         if (!(s->tex0 >> 34 & 1)) { tmin = tmax = 128; d.d.flat = !d.d.pm && !d.d.lut; }
     }
     /* Quanto può valere l'alfa che esce */
     if (v) for (u32 k = 0; k < n; k++) { u32 a = v[k].rgba[3]; if (a < lo) lo = a; if (a > hi) hi = a; }
+    const u32 solid = lo;
     if (s->tme) { lo = lo * tmin >> 7; hi = hi * tmax >> 7; }
     /* Mescolanza */
     u32 al = (u32)s->alpha & 255, fix = s->alpha >> 32 & 255;
@@ -759,6 +765,9 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
         if (!fail) { d.d.atest = AT_GE; d.d.aref = (u8)(atst == 6 ? aref + 1 : aref); two = afail != 0; if (atst < 5) { static u32 q; once(&q, "ATST", (u32)atst); } }
         if (afail == 1) { if (fail) d.d.zwrite = 0; } else if (afail == 2) { if (fail) d.d.cmask = 0; } else if (afail == 3) { if (fail) { d.d.zwrite = 0; d.d.cmask &= 7; } } else if (fail) return;
     }
+    /* Erba, chiome e capelli: il gioco disegna i pixel quasi pieni con la profondità e poi, in una seconda passata, le sfumature del bordo senza. Se
+     * il modello è pieno (trasparente è solo la texture) basta una passata ritagliata a mezza alfa: metà dei disegni e dei pixel, e niente mescolanza. */
+    if (two && g_one_pass && afail == 1 && d.d.blend == BL_MIX && d.d.zwrite && !date && solid >= 127 && tmax >= 126 && veil <= VEIL) { two = 0; d.d.blend = BL_OFF; d.d.aref = (u8)(aref < g_one_pass ? aref : g_one_pass); }
     if (!d.d.cmask && !d.d.zwrite) return;
     if (s->fge && !small(&rts[rt]) && !d.d.lut) { d.d.fog = 1; d.d.fogcol[0] = (u8)s->fogcol; d.d.fogcol[1] = (u8)(s->fogcol >> 8); d.d.fogcol[2] = (u8)(s->fogcol >> 16); }
     if (hw.m && (small(&rts[rt]) || d.d.lut || (d.d.cmask == 8 && !s->tme))) { hw_by_cpu(s, -1, lo, hi); return; }

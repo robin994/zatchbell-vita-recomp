@@ -97,6 +97,7 @@ int main(int n, char **a) {
     host_fp_mode();
     g_upload_eager = getenv("EAGER") != NULL;
     { extern int g_vu_hand; g_vu_hand = !getenv("VUGEN"); }
+    { extern int g_one_pass; if (getenv("PASSATA")) g_one_pass = atoi(getenv("PASSATA")); }
     g_vu_ready = !getenv("PACCHETTI");
     { if (getenv("WIDE")) g_wide = atoi(getenv("WIDE")); }
     g_hw_off = getenv("HWOFF") != NULL; g_probe_log = getenv("SONDA") != NULL;
