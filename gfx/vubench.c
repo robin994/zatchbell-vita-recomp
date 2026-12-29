@@ -34,7 +34,31 @@ static void bones(const Vu *v, u32 pc) {
     if (skin) { tag7[v->vi[8] & 1]++; if (!(v->vi[8] & 1) && (m[0x107].w[0] & 0x7fff)) tag7[2]++; if (v->vi[11]) tag7[3]++; }
     if (skin) for (u32 k = 0; k < n; k++) { int c = 0; for (int j = 0; j < 4; j++) c += (m[(t + 6 + 6 * k) & 1023].w[j] << 1) != 0; nb[c]++; if (c == 1 && m[(t + 6 + 6 * k) & 1023].f[0] == 1) ones++; }
 }
-static void probe(const Vu *v, u32 pc) { if (count) { bones(v, pc); hist[pc & 2047]++; verts[pc & 2047] += v->mem[v->top & 1023].w[0] & 0x7fff; } }
+/* FORME=1: ciò che serve per far trasformare i lotti alla GPU */
+static struct { u32 rigid, skin, toon, vr, vs, vt, stz, posw, colr, cola, ctx, bonechg, n3, few[8], maxbone, two, sumw, cull[2], fog, tint, off, alpha, prims, nrm, bigpos, bign, face, facev; float pmax; } F;
+static void shapes(const Vu *v, u32 pc) {
+    static v128 was[16], bw[256]; const v128 *m = v->mem; const u32 t = v->top & 1023, n = m[t].w[0] & 0x7fff; const int skin = pc == 0xb5 || pc == 0x1b9;
+    if (!skin && pc != 0x5e && pc != 0x9c) return;
+    const int toon = skin && !(v->vi[8] & 1); const u32 e = skin ? 6 : 4;
+    if (skin) { F.skin++; F.vs += n; if (toon) { F.toon++; F.vt += n; } } else { F.rigid++; F.vr += n; }
+    F.cull[v->vi[11] != 0]++;
+    { v128 now_[16]; memcpy(now_, m + 0x100, 256); if (!skin) { now_[4] = v->vf[20]; now_[5] = v->vf[19]; } if (memcmp(now_, was, 6 * 16)) F.ctx++;
+      if (memcmp(&now_[4], &was[4], 16)) F.fog++; if (memcmp(&now_[5], &was[5], 16)) F.tint++; memcpy(was, now_, 256); }
+    F.off += m[0x110].f[0] != 0 || m[0x110].f[1] != 0; F.alpha += m[0x110].f[3] != 1; F.prims += (m[t].w[1] >> 14 & 1) && (m[t].w[1] >> 15 & 0x10f) == 0xc;
+    F.face += fabsf(m[t].f[3]) == 1; 
+    u32 used[8] = { 0 };
+    for (u32 k = 0; k < n; k++) {
+        const v128 *q = &m[(t + 1 + e * k)]; F.stz += q[1].f[2] == 1; F.posw += q[3].f[3] == 1;
+        int ok = 1; for (int j = 0; j < 3; j++) ok &= q[2].f[j] >= 0 && q[2].f[j] <= 255 && q[2].f[j] == floorf(q[2].f[j]);
+        for (int j = 0; j < 4; j++) if (q[2].f[j] > F.pmax) F.pmax = q[2].f[j];
+        F.colr += ok; F.cola += q[2].f[3] >= 0 && q[2].f[3] <= 255 && q[2].f[3] == floorf(q[2].f[3]);
+        if (skin) { int c = 0; float sw = 0; for (int j = 0; j < 4; j++) if (q[5].f[j] != 0) { c++; sw += q[5].f[j]; const u32 b = q[4].w[j] & 1023; if (b / 4 > F.maxbone) F.maxbone = b / 4; used[b / 4 >> 5] |= 1u << (b / 4 & 31); }
+            if (c > 2) F.n3++; if (c == 2) F.two++; F.sumw += fabsf(sw - 1) < 1e-3f; const float l = q[0].f[0] * q[0].f[0] + q[0].f[1] * q[0].f[1] + q[0].f[2] * q[0].f[2]; F.nrm += fabsf(l - 1) < .02f; F.bign += l > 1.02f; }
+    }
+    if (skin) { u32 c = 0; int chg = 0; for (u32 b = 0; b < 256; b++) if (used[b >> 5] >> (b & 31) & 1) { c++; if (b < 64 && memcmp(&bw[b * 4], &m[b * 4], 64)) { chg = 1; memcpy(&bw[b * 4], &m[b * 4], 64); } } F.bonechg += chg; F.few[c < 7 ? c : 7]++; }
+}
+static void probe(const Vu *v, u32 pc) { static int on = -1; if (on < 0) on = getenv("FORME") != NULL; if (count && on) shapes(v, pc);
+    if (count) { bones(v, pc); hist[pc & 2047]++; verts[pc & 2047] += v->mem[v->top & 1023].w[0] & 0x7fff; } }
 /* PRONTI=1: gli stessi lotti dal pacchetto GIF e già pronti; i triangoli che arrivano al backend, vertice per vertice. */
 static PkVertex *got[2]; static u32 ngot[2], room_[2]; static int side; static u8 rbuf[1 << 16]; static u32 rn;
 static void cap_draw(const GsState *s, const GsVertex *v, u32 n) { (void)s; (void)v; (void)n; tags[3]++; }
@@ -105,6 +129,8 @@ int main(int n, char **a) {
         else {
             for (int k = 0; k < 2048; k++) if (hist[k]) printf("ingresso %3x: %7u avvii, %8u vertici\n", k, hist[k], verts[k]);
             printf("ossa a vertice: 0 %u, 1 %u (peso 1: %u), 2 %u, 3 %u, 4 %u; lotto piu lungo %u, tag strani %u, posti strani %u, scorrimento %u, alfa %u; vi8=0 %u, vi8=1 %u, 107 pieno %u, cull %u\n", nb[0], nb[1], ones, nb[2], nb[3], nb[4], biggest, eop, wrong, offs, alphas, tag7[0], tag7[1], tag7[2], tag7[3]);
+            if (getenv("FORME")) { printf("FORME rigidi %u (%u vert) scheletro %u (%u) fumetto %u (%u) | st.z=1 %u pos.w=1 %u colore intero %u alfa intera %u | cambi contesto %u nebbia %u tinta %u | scorrimento %u alfa110 %u strisce ok %u verso+-1 %u cull %u/%u\n", F.rigid, F.vr, F.skin, F.vs, F.toon, F.vt, F.stz, F.posw, F.colr, F.cola, F.ctx, F.fog, F.tint, F.off, F.alpha, F.prims, F.face, F.cull[0], F.cull[1]);
+                printf("FORME colore massimo %g, tinta %g %g %g %g, nebbia %g %g %g %g, spessore %g, scala uv %g %g %g\n", F.pmax, vu1.mem[0x105].f[0], vu1.mem[0x105].f[1], vu1.mem[0x105].f[2], vu1.mem[0x105].f[3], vu1.mem[0x104].f[0], vu1.mem[0x104].f[1], vu1.mem[0x104].f[2], vu1.mem[0x104].f[3], vu1.mem[0x106].f[0], vu1.mem[0x110].f[0], vu1.mem[0x110].f[1], vu1.mem[0x110].f[3]); printf("FORME ossa: cambi %u, massimo %u, vertici con 2 %u, 3+ %u, somma 1 %u, normale unitaria %u, più lunga %u; ossa a lotto:", F.bonechg, F.maxbone, F.two, F.n3, F.sumw, F.nrm, F.bign); for (int k = 0; k < 8; k++) printf(" %d:%u", k, F.few[k]); putchar('\n'); }
             printf("kick %u (%u brevi), %u quadword, impronta %016llx\nconfrontate %llu, diverse %llu, ripieghi %llu, interprete %llu\n", tags[0], tags[2], tags[1], (unsigned long long)hash, (unsigned long long)g_vu_checked, (unsigned long long)g_vu_diffs, (unsigned long long)g_vu_bails, (unsigned long long)g_vu_interp);
         }
     }

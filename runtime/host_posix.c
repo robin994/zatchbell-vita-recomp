@@ -137,6 +137,17 @@ int __attribute__((weak)) gfx_chain(u32 tadr) {
         g_moving[0].size = g_cards_seen;
         for (u32 k = 0; k < nm; k++) { u8 *c = realloc((void *)(uintptr_t)m[k].copy, g_moving[k].size + 16); m[k] = (Moving){ g_moving[k].at, g_moving[k].size, c }; memcpy(c, mem_ptr(m[k].at, m[k].size), m[k].size); }
         vif1_chain(tadr, m, nm, chain_note, s);
+        if (getenv("FERMEZZA") && g_vblanks > 4700) {            /* quanta geometria resta uguale: stesso posto, stesso contenuto, contenuto altrove */
+            static struct Known { u32 at, h, list; } known[1 << 18]; static u32 bulk[1 << 20]; static u32 tot[6], lists, hist[8]; static u64 by[6];
+            lists++;
+            for (u32 k = 0; k < s->n; k++) { const struct Piece *p = &s->p[k];
+                if (p->n < 256) { tot[3]++; by[3] += p->n; continue; }
+                const u32 at = (u32)(p->d - g_ram), slot = (at >> 2) * 2654435761u >> 14; struct Known *w = &known[slot];
+                u32 *b = &bulk[(p->h * 2654435761u) >> 12]; const int seen = *b == p->h; *b = p->h;
+                const int c = w->at == at && w->h == p->h ? 0 : seen ? 1 : 2;
+                *w = (struct Known){ at, p->h, lists }; tot[c]++; by[c] += p->n; }
+            if (lists % 100 == 0) { rt_log("FERMEZZA: a lista, stesso posto e contenuto %u pezzi %llu KB, contenuto già visto altrove %u, %llu KB, nuovi %u, %llu KB, piccoli %u, %llu KB", tot[0] / 100, by[0] / 102400, tot[1] / 100, by[1] / 102400, tot[2] / 100, by[2] / 102400, tot[3] / 100, by[3] / 102400); memset(tot, 0, sizeof tot); memset(by, 0, sizeof by); }
+        }
         if (getenv("ROTTI")) fprintf(stderr, "LISTA %u %x %u ra %x\n", (u32)g_vblanks, tadr, s->n, cur_ra());
     }
     return 0;                                         /* e poi come sempre, a pezzi */
