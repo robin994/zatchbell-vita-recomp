@@ -25,7 +25,8 @@
         "0x00243960": "hle_timer2_mode",
         "0x00243970": "hle_timer2_comp",
         "0x00243080": "hle_di",
-        "0x002430d8": "hle_ei"
+        "0x002430d8": "hle_ei",
+        "0x001d9008": "hle_zero"
     },
     "override": {
         "0x001e3a78": "zatch_text",
