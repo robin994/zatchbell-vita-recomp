@@ -123,6 +123,7 @@ static void spr_copy(int to_spr, u32 sadr, u32 madr, u32 qwc) {
 }
 
 static const u8 *dma_ptr(u32 a, u32 size) {
+    if (LIKELY(a < RAM_SIZE - 0x100000)) return g_ram + (a & ~15u);           /* un nodo arriva a 1 MB */
     if (a >> 31) return g_spr + (a & (SPR_SIZE - 1) & ~15u);
     return mem_ptr(a & ~15u, size);
 }
@@ -144,7 +145,7 @@ void hw_chain_poll(void) {
 /* Ciò che la lista chiama nei dati fissi del gioco (g_moving) lui lo riscrive a ogni giro, anche mentre la VU legge: vale la copia fatta alla partenza. */
 _Atomic u32 g_cards_seen;                  /* la scheda di materiale più alta mai chiamata, a byte dall'inizio della tabella */
 static const u8 *moved(u32 a, u32 size, const Moving *mv, u32 nmv, const u8 *live) {
-    if (a - MOVING_LO >= MOVING_HI - MOVING_LO) return live;
+    if (a - MOVING_LO >= MOVING_HI - MOVING_LO || a - MOVING_GAP < MATERIALS - MOVING_GAP) return live;      /* nel vuoto in mezzo stanno le liste stesse */
     for (u32 k = 0; k < nmv; k++) if (a - mv[k].at < mv[k].size && a - mv[k].at + size <= mv[k].size) return mv[k].copy + (a - mv[k].at);
     const u32 c = a - MATERIALS;                                                  /* una scheda nuova: questa volta com'è, dalla prossima in copia */
     if (c < MATERIALS_SIZE && c + size > atomic_load_explicit(&g_cards_seen, memory_order_relaxed)) atomic_store_explicit(&g_cards_seen, c + size, memory_order_relaxed);
@@ -179,6 +180,7 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         else if (id == 3) { __builtin_prefetch(t + 32); __builtin_prefetch(d); }
         /* dopo il tag i dati seguono di solito in memoria: un pezzo solo */
         if (!tags) { if (qwc) feed(u, d, qwc * 16); }                        /* CNK: TTE spento, i codici stanno nei dati */
+        else if (!qwc && pair && !memcmp(t + 8, "\0\0\0\0\0\0\0", 8)) { }             /* due NOP */
         else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else if (!qwc || !pair || !pair(t + 8, d, qwc * 16)) { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
         if (tag >> 31 && tadr_tie) return;                                   /* irq + tie */
         switch (id) {

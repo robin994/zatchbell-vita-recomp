@@ -13,6 +13,8 @@ static Vu vu1;
 static Vif vif;
 static u8 carry[1 << 16];
 static u32 carry_n, direct_left;
+int g_same = 1;                                              /* prove: 0 = nulla si salta */
+static struct { u32 ok, v[2][2], card[8]; } same_;            /* vedi again() */
 static u32 open_left, open_at;                                          /* quadword che mancano all'UNPACK aperto, e dove vanno */
 static int whole_;
 static struct { const u8 *p; u32 at, n; } lent;                         /* un lotto che resta nel pacchetto (feed_zatch) */
@@ -91,7 +93,16 @@ static void held_cover(u32 at, u32 end) {
     for (u32 k = 0; k < g_held_n;) if (at <= held[k].at && end >= held[k].end) held_drop(k); else k++;
     if (g_held_n != was) held_range();
 }
+/* L'ultimo avvio passato dal microprogramma: rifarlo con le stesse costanti lascia i registri come stanno. Vale per 8 (0x15000008), che le carica soltanto. */
+static struct { u32 pc, end, con, bone; } loaded = { ~0u, 0, 0, 0 };
 static void run(u32 pc) {
+    const u32 pc0 = pc;
+    if (pc0 == 8 && loaded.pc == 8 && loaded.con == g_zlot_const && !g_vu_check && !g_vif_slow) {
+        vu1.pc = (u16)loaded.end; lot_runs++; g_gfx.mscal++; g_vu_static++;
+        vu1.top = (u16)vif.tops; vu1.itop = (u16)vif.itops;
+        vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+        return;
+    }
     if (pro.n) PART(1, 57, pro_flush());
     lot_runs++; g_zlot_const++; g_zlot_bone++;
     g_gfx.mscal++;
@@ -102,6 +113,7 @@ static void run(u32 pc) {
     if (g_vu_slow) vu_settle_all();
     if (g_vu_slow) vu_interp(&vu1, pc); else
     PART(1, 40, vu_run(&vu1, pc, &image1));
+    loaded.pc = pc0; loaded.end = vu1.pc; loaded.con = g_zlot_const;
 }
 /* Per le prove che ripartono da metà di un dump: la memoria e il codice della VU com'erano lì. */
 void vif1_state(int save) {
@@ -232,8 +244,11 @@ void vif1_lot(const u8 *p, u32 n, u32 slot) {
  *    qualcun altro, se un altro comando tocca il suo posto, o se il pacchetto finisce prima dell'avvio. */
 int g_vif_slow;
 static void put(u32 at, const u8 *d, u32 q) {
-    if (at < 0x100) g_zlot_bone++;
-    if (at < 0x111 && at + q > 0x100) g_zlot_const++;
+    if (at < 0x111) {                                                   /* costanti e ossa: il gioco rimanda quasi sempre le stesse */
+        if (at + q <= 0x111 && !memcmp(mem1[at].b, d, q * 16)) return;
+        if (at < 0x100) g_zlot_bone++;
+        if (at + q > 0x100) g_zlot_const++;
+    }
     float *o = mem1[at].f;
     for (; q >= 2; q -= 2, d += 32, o += 8) {
         if (g_ahead) __builtin_prefetch(d + 256);
@@ -304,7 +319,7 @@ static void feed_zatch(const u8 *d, u32 n) {
             }
         }
         if (c == 0x17 || c == 0x14) { d += 4; n -= 4; start(c == 0x17 ? vu1.pc : imm); continue; }
-        if (c == 0x50) { direct_left = imm ? imm : 65536; d += 4; n -= 4; continue; }
+        if (c == 0x50) { same_.ok = 0; direct_left = imm ? imm : 65536; d += 4; n -= 4; continue; }
         lent_write();
         const u32 used = command(d, n);
         if (used) { d += used; n -= used; continue; }
@@ -313,11 +328,40 @@ static void feed_zatch(const u8 *d, u32 n) {
     }
     if (!held_on) lent_write();                                         /* il pacchetto sta per sparire */
 }
+/* Lo stato del GS che il gioco ripete a ogni pezzo di modello: colore della nebbia, mescolanza e scheda del materiale (TEX0 e CLAMP). Vale finché per il
+ * GIF non passa altro (feed_zatch lo azzera a ogni DIRECT, run_chain a ogni lista). */
+void vif1_forget(void) { same_.ok = 0; }
+static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
+    if (w0 && w0 != 0x11000000) return 0;
+    const u32 c = w1 >> 24, imm = w1 & 0xffff, num = w1 >> 16 & 255;
+    if (c == 0x6c && num && n == num * 16 && imm + num <= 1024) { put(imm, d, num); return 1; }
+    u32 t[8];
+    if (w1 == 0x50000002 && n == 32) {
+        memcpy(t, d, 32);
+        if (t[0] != 0x8001 || t[1] != 0x10000000 || t[2] != 14 || (t[6] != 0x42 && t[6] != 0x3d)) return 0;
+        const u32 k = t[6] == 0x42;
+        if (same_.ok & 1u << k && same_.v[k][0] == t[4] && same_.v[k][1] == t[5]) return 1;
+        g_gif_link.feed(2, d, 2); same_.ok |= 1u << k; same_.v[k][0] = t[4]; same_.v[k][1] = t[5];
+        return 1;
+    }
+    if (!w1 && n == 96) {
+        memcpy(t, d, 32);
+        if (t[0] || t[1] || (t[2] && t[2] != 0x11000000) || t[3] != 0x50000003 || t[4] != 0x8001 || t[5] != 0x20000000 || t[6] != 0xe6) return 0;
+        u32 r[8]; memcpy(r, d + 32, 32);                                /* TEX0; CLAMP con il suo indirizzo, 8 */
+        if (r[6] != 8) return 0;
+        if (!(same_.ok & 4) || memcmp(same_.card, r, 32)) { g_gif_link.feed(2, d + 16, 3); same_.ok |= 4; memcpy(same_.card, r, 32); }
+        feed_zatch(d + 64, 32);
+        return 1;
+    }
+    return 0;
+}
 /* La strada breve: un lotto fermo già nella memoria della GPU, dal comando nell'etichetta DMA e dall'indirizzo dei dati. */
 int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     u32 w[2]; memcpy(w, code, 8);
     const u32 num = w[1] >> 16 & 255;
-    if (w[0] || (w[1] & 0xff00ffff) != 0x6c008000 || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
+    if (!g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
+    if ((w[1] & 0xff00ffff) != 0x6c008000) return !(carry_n | direct_left | open_left | whole_) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same && again(w[0], w[1], d, n);
+    if (w[0] || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
     if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !zlot_fast(&vu1, vif.tops, d, num)) return 0;
     lot_runs++; g_gfx.mscal++; g_vu_static++; g_gfx.kicks++;
     vu1.top = (u16)vif.tops; vu1.itop = (u16)vif.itops;

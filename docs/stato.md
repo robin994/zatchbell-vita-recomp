@@ -45,6 +45,23 @@
 - Restano, solo nella prova severa sul Mac (`ROTTI=1 zatch --catena`): il primo uso di una scheda e i cambi di schermata, 3 liste su 2298.
 - Per confronto: `lista=0`.
 
+## Lotti fermi trasformati dalla GPU (gfx/zlots.c)
+- In combattimento il 98% della geometria sta sempre allo stesso indirizzo con lo stesso contenuto. Un lotto visto due volte uguale passa in un banco della
+  GPU con i suoi indici; lo shader (`hw_src` in gl.c) rifà i conti di vu_zatch.c: matrice, ossa, luci, nebbia, contorno nero.
+- `w` davanti alla camera è negativa: la matrice va moltiplicata per il segno di C (z/w = 32768 + C/w).
+- Al GS vanno file di lotti con lo stesso stato (`HwRun`): 5000-8000 lotti a immagine diventano 600-1000 file, quasi sempre un solo tratto di indici.
+- Strada breve (`vif1_pair`): lotto riconosciuto dall'indirizzo nell'etichetta DMA, senza leggerlo. A turno se ne ricontrolla una riga di cache su sedici.
+- Costanti e ossa si confrontano solo se vif.c ha scritto in quella parte della memoria VU (`g_zlot_const`, `g_zlot_bone`).
+- Sagome nere rimandate alla fine del personaggio; alfa 127 su 128 vale opaca; erba e chiome con texture senza sfumature vere (`VEIL`) in una passata sola.
+- Foto sul Mac, GPU contro CPU: poche centinaia di componenti su 1,5 milioni oltre 8 livelli. Per confronto sulla console: `gpu=0`.
+
+## Logica nativa (runtime/gmath.c, `hle_di`/`hle_ei` in runtime/kernel.c)
+- DiIntr/EIntr, prodotto, copia, identità, spostamento, normalizzazione, rotazioni e `sqrtf`: stessi risultati bit per bit.
+- Prova: due corse `--lockstep` di 5600 vblank (fino a combattimento) e `--ram` alla fine, 32 MB identici. È sensibile: un ultimo bit sbagliato in `sqrtf` dà 121 differenze.
+
+## Pannello EXTRA (runtime/panel.c)
+- SELECT + START: testi e voci, giapponese o inglese, indipendenti. Scelta salvata in `ur0:data/zatch-opzioni.txt`; vale dal caricamento successivo. Sul Mac `PANNELLO=file.ppm`.
+
 ## Misure sulla console (combattimento avviato, vblank 5700-7000, due corse per parte alternate)
 | | immagini/s | VU ms | GS ms | EE ms | vblank/s |
 |---|---|---|---|---|---|

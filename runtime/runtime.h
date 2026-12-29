@@ -116,7 +116,7 @@ void gfx_feed(int channel, const u8 *data, u32 bytes);   /* 0 VIF0, 1 VIF1, 2 GI
 void gfx_dma_end(int channel, u32 qwords);
 extern int g_dma_defer;
 typedef struct { u32 at, size; const u8 *copy; } Moving;  /* pezzo di lista che il gioco riscriverà: se ne legge la copia */
-enum { MOVING = 8, MATERIALS = 0x4cbf00, MATERIALS_SIZE = 1023 * 176 + 96, MOVING_LO = 0x2774e0, MOVING_HI = MATERIALS + MATERIALS_SIZE };      /* MATERIALS: 1024 schede di materiale da 176 byte, 96 per la lista (0x1dbee0) */
+enum { MOVING = 8, MATERIALS = 0x4cbf00, MATERIALS_SIZE = 1023 * 176 + 96, MOVING_LO = 0x2774e0, MOVING_GAP = 0x3d0700, MOVING_HI = MATERIALS + MATERIALS_SIZE };      /* MATERIALS: 1024 schede di materiale da 176 byte, 96 per la lista (0x1dbee0) */
 extern _Atomic u32 g_cards_seen;
 extern Moving g_moving[]; extern u32 g_moving_n;
 int gfx_chain_done(void);                                /* la VU ha letto tutte le liste */

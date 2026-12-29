@@ -100,6 +100,7 @@ int zlot_fast(const struct Vu *v, u32 top, const u8 *p, u32 num);
 void zlot_ahead(const u8 *p);
 void zlots_flush(void);
 extern u32 g_zlot_const, g_zlot_bone;
+void vif1_forget(void);
 int vif1_pair(const u8 *code, const u8 *d, u32 n);       /* vif.c: un comando arrivato da solo e il pezzo dopo; 1 se era un lotto conosciuto ed è fatto */
 void zlots_image(void); void zlots_forget(void);
 extern int g_zlots_off;

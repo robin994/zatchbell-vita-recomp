@@ -111,6 +111,7 @@ static void run_chain(const u8 *d) {                /* messaggio: indirizzo, qua
     memcpy(h, d, 8);
     const u8 *data = d + 16 + h[1] * 16;
     for (u32 k = 0; k < h[1]; k++) { memcpy(&m[k].at, d + 16 + k * 16, 8); m[k].copy = data; data += m[k].size; }
+    vif1_forget();
     vif1_chain(h[0], m, h[1], chain_feed, vif1_pair, NULL);                         /* la lista sta ferma finché non è finita */
     vif1_release(); zlots_flush();
     if (g_dma_defer == 2) sum_check(h[0], atomic_load(&chains_in), m, h[1]);
