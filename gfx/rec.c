@@ -147,6 +147,7 @@ static const struct { u16 size, per, rows; u32 base; } pages[ATLAS] = { { 10, 20
 static u32 cell_hand[ATLAS];
 typedef struct { u32 page; float ou, ov; u32 amax; } Spot;
 /* Mette nell'atlante la zona x0,y0 w x h della texture. 0 se non c'è posto. */
+static u64 atlas_ph; static u32 atlas_cell;                              /* tavolozza e cella dell'ultima */
 static int atlas(const GsState *s, u32 psm, int x0, int y0, int w, int h, Spot *o) {
     static u8 px[64 * 64 + 8];
     const u64 ph = palette(s, psm, 0);
@@ -190,7 +191,7 @@ static int atlas(const GsState *s, u32 psm, int x0, int y0, int w, int h, Spot *
         }
         cells[k].alpha = (u16)hi; g_rec.cells++;
     }
-    cells[k].last = frame_no;
+    cells[k].last = frame_no; atlas_ph = ph; atlas_cell = k;
     *o = (Spot){ page, (float)(cx + 1) - (float)x0, (float)(cy + 1) - (float)y0, cells[k].alpha };
     return 1;
 }
@@ -650,6 +651,7 @@ static void hw_by_cpu(const GsState *s, int paint, u32 lo, u32 hi) {
     hw.m = NULL;
 }
 /* I vertici arrivano sciolti dal percorso lento (v) o pronti con gli indici da quello nativo (mv). */
+static struct { int ok, rt, over; u32 pack, cmd, verts; u64 key; float a, b; PkVertex v; } tiled;      /* l'ultima tessera 8x8 */
 static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi) {
     static u32 w_clamp, w_blend, w_psm, w_date, w_fba;
     u32 fbp = s->frame & 511, bw = s->frame >> 16 & 63, fpsm = s->frame >> 24 & 63, mask = (u32)(s->frame >> 32), t = (u32)s->test;
@@ -858,6 +860,11 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     else if (s->fba && !w_fba && !hw.m) once(&w_fba, "FBA", d.d.cmask);
     if (hw.m) { pk->cmd[pk->ncmd++] = d; g_rec.draws++; } else add_draw(&d);
     prev_ok = !two && !hw.m;
+    if (placed && half && g_tile && prev_ok && !date && spot.page == 0 && n == 2 && d.d.count == 6 && gain == 128 && v[0].u == 8 && v[0].v == 8 && v[1].u == 136 && v[1].v == 136) {      /* la prossima può essere uguale: rec_tile */
+        const float W = (float)(bw * 64); const int narrow = g_wide && sx0 == 0 && (int)sx1 + 1 >= (int)(bw * 64);
+        tiled.ok = !narrow || (v[0].x > 16 && v[1].x < (s32)(bw * 64 - 1) * 16); tiled.pack = pack_no; tiled.cmd = pk->ncmd - 1; tiled.verts = pk->nvert; tiled.rt = rt; tiled.over = cells[atlas_cell].alpha > 128;
+        tiled.key = atlas_ph ^ (u64)(8 | 8 << 8 | T8 << 16) * 0x9e3779b97f4a7c15ull; tiled.a = narrow ? 1 / WIDE : 1; tiled.b = narrow ? W / 2 * (1 - 1 / WIDE) : 0; tiled.v = pk->vert[pk->nvert - 1];
+    }
     if (date) {                                                          /* le ombre: due copie dello stesso lotto */
         PkCmd *c = &pk->cmd[pk->ncmd - 1];
         c->d.blend = BL_DATE_A; c->d.cmask = 8; c->d.zwrite = 0;
@@ -874,7 +881,28 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     }
     rts[rt].stamp = g_vram_ver; rts[rt].suspect = 0; rts[rt].drawn = ++draw_clock;
 }
-static void rec_draw(const GsState *s, const GsVertex *v, u32 n) { hw_close(); batch(s, v, n, NULL, NULL, 0, 255, 0); }
+/* Tessera uguale all'ultima salvo texel e posto: si cerca la cella e si aggiungono sei vertici allo stesso disegno. */
+static int rec_tile(const u8 *texel, s32 x0, s32 y0, s32 x1, s32 y1) {
+    if (!pk || !tiled.ok || tiled.pack != pack_no || tiled.cmd + 1 != pk->ncmd || !prev_ok || tiled.verts != pk->nvert || pk->nvert + 6 > PK_VERTS || pk->nindex + 6 > PK_INDEX) return 0;
+    u64 key = tiled.key;
+    for (u32 k = 0; k < 64; k += 8) { u64 q; memcpy(&q, texel + k, 8); key = (key ^ q) * 0x100000001b3ull; key ^= key >> 29; }
+    u32 k = cell_heads[(u32)(key ^ key >> 32) & (CELL_HASH - 1)];
+    while (k && cells[k].key != key) k = cells[k].next;
+    if (!k || (cells[k].alpha > 128) != tiled.over) return 0;
+    cells[k].last = frame_no;
+    const u32 i = k - pages[0].base;
+    const float a = tiled.a, b = tiled.b, ua = 1.0f / ATLAS_W(0), va = 1.0f / ATLAS_H, ou = (float)(i % pages[0].per * pages[0].size + 1), ov = (float)(i / pages[0].per * pages[0].size + 1);
+    const float X[2] = { (float)x0 * (1 / 16.0f) * a + b, (float)x1 * (1 / 16.0f) * a + b }, Y[2] = { (float)y0 * (1 / 16.0f), (float)y1 * (1 / 16.0f) }, U[2] = { ou * ua, (8 + ou) * ua }, V[2] = { ov * va, (8 + ov) * va };
+    PkVertex *o = &pk->vert[pk->nvert], q = tiled.v;
+#define TCOR(ix, iy) q.x = X[ix]; q.y = Y[iy]; q.u = U[ix]; q.v = V[iy]; *o++ = q;
+    TCOR(0, 0) TCOR(1, 0) TCOR(0, 1) TCOR(1, 0) TCOR(1, 1) TCOR(0, 1)
+#undef TCOR
+    in_order(6);
+    tiled.verts = pk->nvert; pk->cmd[tiled.cmd].d.count += 6; g_rec.merged++;
+    rts[tiled.rt].drawn = ++draw_clock;
+    return 1;
+}
+static void rec_draw(const GsState *s, const GsVertex *v, u32 n) { hw_close(); tiled.ok = 0; batch(s, v, n, NULL, NULL, 0, 255, 0); }
 static void rec_mesh(const GsState *s, const PkVertex *v, u32 n, const u16 *index, u32 ni, u32 lo, u32 hi) { hw_close(); batch(s, NULL, n, v, index, ni, lo, hi); }
 /* Un lotto fermo. same: lo stato del GS è quello del lotto prima, e tra i due non è passato altro. */
 static void hw_put(const GsState *s, int kind, int same, u32 lo, u32 hi) {
@@ -945,4 +973,4 @@ static void rec_probe(const GsState *s, u32 bp, u32 bw, u32 psm, u32 x, u32 y, u
     in_order(6);
     prev_ok = 0; hw_last.ok = 0;
 }
-const GsBackend rec_backend = { rec_draw, rec_written, NULL, rec_frame, rec_mesh, rec_hw, rec_probe };
+const GsBackend rec_backend = { rec_draw, rec_written, NULL, rec_frame, rec_mesh, rec_hw, rec_probe, rec_tile };

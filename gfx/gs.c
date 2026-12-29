@@ -583,9 +583,21 @@ void gs_tile_out(void) {
     for (int y = 1; y < 8; y++) gsmem_write_row(g_tile_bp, bw, T8, 0, y, tile_now + 96 + y * 8, 8);
     if (g_backend->vram_write) g_backend->vram_write(g_tile_bp, g_tile_bp + 31);
 }
+/* Le tessere sono in fila e differiscono solo nei texel e nel posto: dalla seconda in poi non si rilegge lo stato. */
+static int tile_again(const u8 *d) {
+    if (vbn || mvn || memcmp(tile_now, d, 96) || memcmp(tile_now + 160, d + 160, 64) || memcmp(tile_now + 240, d + 240, 16)) return 0;
+    u32 a[8], b[8]; memcpy(a, tile_now + 224, 16); memcpy(a + 4, tile_now + 256, 16); memcpy(b, d + 224, 16); memcpy(b + 4, d + 256, 16);
+    if ((a[2] ^ b[2]) | (a[3] ^ b[3]) | (a[6] ^ b[6]) | (a[7] ^ b[7]) | ((b[0] | b[1] | b[4] | b[5]) >> 16)) return 0;
+    const u64 off = R[0x18 + ctx()]; const s32 ox = (s32)(off & 0xffff), oy = (s32)(off >> 32 & 0xfff0);
+    if (!g_backend->tile(d + 96, (s32)b[0] - ox, (s32)b[1] - oy, (s32)b[4] - ox, (s32)b[5] - oy)) return 0;
+    memcpy(tile_now + 96, d + 96, 64);
+    g_gfx.uploads++;
+    return 1;
+}
 int gif_tile(const u8 *d, u32 qwc) {
     static u8 head[96]; static int good;
     if (qwc != TILE / 16 || !g_backend->hw || path[2].nloop) return 0;
+    if (LIKELY(tile_owed) && g_backend->tile && tile_again(d)) return 1;
     if (memcmp(head, d, 96)) {
         u64 b, pos, reg, dir; memcpy(&b, d + 16, 8); memcpy(&pos, d + 32, 8); memcpy(&reg, d + 48, 8); memcpy(&dir, d + 64, 8);
         const u32 w[3] = { d[24], d[40], d[56] };
@@ -594,9 +606,9 @@ int gif_tile(const u8 *d, u32 qwc) {
     }
     if (!good) return 0;
     gs_flush();
-    memcpy(tile_now, d, 160);
     u64 b; memcpy(&b, d + 16, 8);
     if (tile_owed && g_tile_bp != (u32)(b >> 32 & 0x3fff)) gs_tile_out();
+    memcpy(tile_now, d, TILE);
     memcpy(&R[0x50], d + 16, 8); memcpy(&R[0x51], d + 32, 8); memcpy(&R[0x52], d + 48, 8); memcpy(&R[0x53], d + 64, 8);
     g_tile_bp = (u32)(b >> 32 & 0x3fff); tile_owed = 1; g_vram_ver++; g_gfx.uploads++;
     g_tile = tile_now + 96;

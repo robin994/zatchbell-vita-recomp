@@ -126,6 +126,8 @@ typedef struct {
     /* facoltativo: una striscia per la GPU; same: niente è cambiato dall'ultima, salvo i parametri se fresh */
     void (*hw)(const GsState *s, const HwMesh *m, const HwParams *p, const HwRun *run, int same);
     void (*probe)(const GsState *s, u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 w, u32 h);      /* il gioco rilegge un riquadro di profondità: quanta parte è vuota (0)? */
+    /* facoltativo: una tessera 8x8 come quella appena disegnata, con altri texel e in un altro posto. 0: non si può, si fa come al solito */
+    int (*tile)(const u8 *texel, s32 x0, s32 y0, s32 x1, s32 y1);
 } GsBackend;
 extern int g_probe_log;                                         /* prove: scrive ogni misura, per confrontare GPU e software */
 extern volatile u32 g_probe;                                    /* la risposta, 0-256 */

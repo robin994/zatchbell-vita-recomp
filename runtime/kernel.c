@@ -332,7 +332,7 @@ void guest_syscall(Ctx *c, u32 pc) {
     case 57: case 58: threads[a0 & 63].suspended = 0; ret(c, a0); if (!inirq) preempt(); return;
     case 60: {                                                   /* SetupThread(gp, stack, size, args, root) */
         u32 size = a2, top = a1 == ~0u ? RAM_SIZE : a1 + size;
-        main_stack = top - size;
+        main_stack = top - size; rt_log("stack %08x-%08x", main_stack, top);
         me->gp = a0; me->stack = main_stack; me->stack_size = size;
         c->r[28].d[0] = SX(a0);
         W32(a3, 1);                                              /* argc, argv[0] */
