@@ -57,6 +57,8 @@ void host_gl_open(void) {
     glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SCREEN_W, SCREEN_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glGenFramebuffers(1, &sfbo); glBindFramebuffer(GL_FRAMEBUFFER, sfbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
 }
+_Atomic u32 g_panel_ver;
+const u8 *panel_image(u32 v) { (void)v; return NULL; }
 void *mem_ptr(u32 a, u32 n) { (void)a; (void)n; return NULL; }
 Moving g_moving[MOVING]; u32 g_moving_n; _Atomic u32 g_cards_seen;
 const u8 *hw_chain_piece(const u8 *d, u32 n) { (void)n; return d; }

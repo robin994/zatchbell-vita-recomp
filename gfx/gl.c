@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "packet.h"
 #include "smooth.h"
+#include "panel.h"
 #ifdef __vita__
 #include <vitaGL.h>
 #define VERTEX GL_CG_VERTEX_SHADER_EXT        /* sorgenti Cg: niente traduttore GLSL */
@@ -606,16 +607,33 @@ static void screen_quad(GLuint t, int x, int y, int w, int h) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
     forget();
 }
+/* Il pannello EXTRA, sopra l'immagine finita. */
+static void panel(void) {
+    static GLuint t; static u32 was;
+    const u32 ver = atomic_load(&g_panel_ver);
+    if (!ver) return;
+    glActiveTexture(GL_TEXTURE0);
+    if (!t) { glGenTextures(1, &t); was = 0; }
+    glBindTexture(GL_TEXTURE_2D, t);
+    if (was != ver) {
+        was = ver; glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, PANEL_W, PANEL_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, panel_image(ver));
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    screen_quad(t, (SCREEN_W - PANEL_W) / 2, (SCREEN_H - PANEL_H) / 2, PANEL_W, PANEL_H);
+}
 void gl_blit(int n) {
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, rt[n].tex);
     set_mode(&rt[n].mode, 0, 3);
     screen_quad(rt[n].tex, 0, 0, SCREEN_W, SCREEN_H);
+    panel();
 }
 /* Un filmato, largo quanto lo schermo: sono 640x352 a pixel quadrati (lo dice il logo di Alchemy, che è regolare). 0 = ancora niente, nero. */
 void gl_film(unsigned t) {
     enum { H = SCREEN_W * 352 / 640 };
     glDisable(GL_SCISSOR_TEST); glColorMask(1, 1, 1, 1); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glEnable(GL_SCISSOR_TEST);
     if (t) screen_quad(t, 0, (SCREEN_H - H) / 2, SCREEN_W, H); else forget();
+    panel();
 }
 /* Il banco: lo stesso pacchetto ridisegnato più volte cambiando una cosa alla volta, aspettando ogni volta la GPU. */
 void gl_bench(const Packet *p) {

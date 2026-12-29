@@ -22,7 +22,7 @@ foreach(t zatch zatch_diff)
   add_library(guest_${t} OBJECT ${GEN})
   target_include_directories(guest_${t} PRIVATE runtime ${ZATCH_GEN})
   target_compile_options(guest_${t} PRIVATE ${GUEST_FLAGS} ${GUEST_OPT} -w)
-  add_executable(${t} runtime/mem.c runtime/hw.c runtime/kernel.c runtime/frame.c runtime/settings.c runtime/disc.c runtime/lang.c runtime/text.c runtime/sif.c runtime/audio.c runtime/spu.c runtime/memcard.c runtime/vu0.c gfx/unpack.c ${VU} runtime/interp.c
+  add_executable(${t} runtime/mem.c runtime/hw.c runtime/kernel.c runtime/frame.c runtime/settings.c runtime/disc.c runtime/lang.c runtime/text.c runtime/panel.c runtime/sif.c runtime/audio.c runtime/spu.c runtime/memcard.c runtime/vu0.c gfx/unpack.c ${VU} runtime/interp.c
     gfx/gsmem.c gfx/gs.c gfx/soft.c gfx/vif.c gfx/lots.c gfx/zlots.c runtime/diff.c runtime/keys.c runtime/host_posix.c $<TARGET_OBJECTS:guest_${t}>)
   target_include_directories(${t} PRIVATE runtime gfx)
   target_compile_options(${t} PRIVATE ${GUEST_FLAGS} -O2 -g -Wall -Wextra -Wno-unused-parameter)

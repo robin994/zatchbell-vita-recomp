@@ -29,7 +29,7 @@ if(ZATCH_FUNCS)
 endif()
 set(R ${TOP}/runtime)
 set(G ${TOP}/gfx)
-add_executable(zatch host_vita.c notice_vita.c ${R}/mem.c ${R}/hw.c ${R}/kernel.c ${R}/frame.c ${R}/settings.c ${R}/disc.c ${R}/lang.c ${R}/text.c ${R}/sif.c ${R}/audio.c ${R}/spu.c ${R}/memcard.c ${R}/vu0.c ${R}/interp.c ${R}/pipe.c ${R}/keys.c
+add_executable(zatch host_vita.c notice_vita.c ${R}/mem.c ${R}/hw.c ${R}/kernel.c ${R}/frame.c ${R}/settings.c ${R}/disc.c ${R}/lang.c ${R}/text.c ${R}/panel.c ${R}/sif.c ${R}/audio.c ${R}/spu.c ${R}/memcard.c ${R}/vu0.c ${R}/interp.c ${R}/pipe.c ${R}/keys.c
   ${G}/unpack.c ${G}/vu_run.c ${G}/vu_zatch.c ${G}/vu_native.c ${G}/vu0_native.c ${G}/vu_interp.c ${G}/vif.c ${G}/lots.c ${G}/zlots.c ${G}/models.c ${G}/gs.c ${G}/gsmem.c ${G}/rec.c ${G}/gl.c ${G}/smooth.c $<TARGET_OBJECTS:guest> $<TARGET_OBJECTS:gvu>)
 target_include_directories(zatch BEFORE PRIVATE ${ZATCH_VITAGL}/source ${R} ${G})
 target_compile_options(zatch PRIVATE ${CPU} ${SEM} -O2 -Wall -Wextra -Wno-unused-parameter -Wno-attributes -Wno-format-truncation)

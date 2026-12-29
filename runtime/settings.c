@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "frame.h"
 #include "lang.h"
+#include "panel.h"
 
 int g_frame_limit = 60;                                                  /* 30, 50, 60, 0 senza limite */
 const char *g_settings_file;
@@ -24,13 +25,13 @@ void settings_save(void) {                                               /* dal 
     fprintf(f, "immagini=%d\ntesti=%d\nvoci=%d\n", g_frame_limit, g_lang_text, g_lang_voice);
     fclose(f);
 }
-/* SELECT + triangolo cambia i testi, SELECT + quadrato le voci (0 giapponese, 1 inglese): vale per quello che si carica da lì in poi.
+/* SELECT + START apre il pannello EXTRA (panel.c). SELECT + triangolo cambia i testi, SELECT + quadrato le voci (0 giapponese, 1 inglese): vale per quello che si carica da lì in poi.
  * Bit a zero = premuto. Con SELECT tenuto premuto i due tasti non arrivano al gioco. */
-void settings_pad(u32 *buttons, const u8 *sticks) {
+void settings_pad(u32 *buttons, u8 *sticks) {
+    if (panel_pad(buttons, sticks)) dirty = 1;
     enum { SELECT = 1, TRIANGLE = 0x1000, SQUARE = 0x8000 };
     static u32 before = 0xffff;
     const u32 now = *buttons, fell = before & ~now;
-    (void)sticks;
     before = now;
     if (!g_lang_ready || now & SELECT) return;
     if (fell & TRIANGLE) { g_lang_text = !g_lang_text; dirty = 1; }

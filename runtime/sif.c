@@ -166,7 +166,7 @@ void iop_call(u32 sid, u32 fno, const u8 *in, u32 in_size, u8 *out, u32 out_size
  * +0 32 byte di dati grezzi del pad, +0x58 frame, +0x60 lunghezza, +0x70 stato, +0x71 richiesta. */
 static struct { u32 area; int open; } pads[8];      /* porta * 4 + slot del multitap: c'è solo il primo */
 static u32 pad_frame;
-void settings_pad(u32 *buttons, const u8 *sticks);
+void settings_pad(u32 *buttons, u8 *sticks);
 u32 g_pad_buttons = 0xffff;                         /* bit a zero = premuto */
 u8 g_pad_sticks[4] = { 0x80, 0x80, 0x80, 0x80 };    /* destro x,y, sinistro x,y */
 static void pad_call(const u8 *in, u8 *out, u32 out_size) {
