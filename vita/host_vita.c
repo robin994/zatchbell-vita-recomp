@@ -547,6 +547,7 @@ static void read_script(const char *path) {
         else if (!strcmp(line[k], "limite")) { g_frame_limit = atoi(v); g_settings_file = NULL; }      /* 30, 50, 60, 0: solo per questa prova */
         else if (!strcmp(line[k], "scheda")) stall_at = (u32)atoi(v);
         else if (!strcmp(line[k], "gl")) g_gl_test = (u32)atoi(v);
+        else if (!strcmp(line[k], "ordine")) { extern int g_no_order; g_no_order = !atoi(v); }      /* 0: i disegni come li manda il gioco */
         else if (!strcmp(line[k], "banco")) g_bench = (u32)atoi(v);
         else if (!strcmp(line[k], "scatola")) box_at = (u32)atoi(v);
         else if (!strcmp(line[k], "ogni")) report_us = (u32)atoi(v) * 1000;

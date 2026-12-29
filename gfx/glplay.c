@@ -99,6 +99,7 @@ int main(int n, char **a) {
     { extern int g_vu_hand; g_vu_hand = !getenv("VUGEN"); }
     { extern int g_one_pass; extern int g_same; if (getenv("RIPETI")) g_same = 0; if (getenv("PASSATA")) g_one_pass = atoi(getenv("PASSATA")); }
     g_vu_ready = !getenv("PACCHETTI");
+    { extern int g_no_order; g_no_order = getenv("NOORDINE") != NULL; }
     { if (getenv("WIDE")) g_wide = atoi(getenv("WIDE")); }
     g_hw_off = getenv("HWOFF") != NULL; g_probe_log = getenv("SONDA") != NULL;
     { extern int g_no_alias; g_no_alias = getenv("NOALIAS") != NULL; }

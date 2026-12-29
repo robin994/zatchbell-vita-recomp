@@ -61,16 +61,16 @@ static const char hw_src[] =
 "  vc = float4(o * q4.xyz, a * q4.w);\n"
 "#ifdef FOG\n  fg = floor(max(min((h.w * u[6].w + u[4].z) * u[4].x + 255.0, 255.0), u[4].y)) / 255.0;\n#endif\n"
 "}\n";
-static const char fs_src[] =
-"float4 main(float2 uv : TEXCOORD0, float4 vc : TEXCOORD1\n"
-"#ifdef FOG\n  , float fg : TEXCOORD2, uniform float3 fc\n#endif\n"
+static const char fs_src[] =                                             /* C, C3, C4: mezza precisione, che questa GPU calcola a coppie; per i colori basta (undici bit contro otto) */
+"C4 main(float2 uv : TEXCOORD0, C4 vc : TEXCOORD1\n"
+"#ifdef FOG\n  , C fg : TEXCOORD2, uniform C3 fc\n#endif\n"
 "#if defined(TEX) || defined(LUT) || defined(FLAT)\n  , uniform sampler2D tx\n#endif\n"
 "#ifdef LUT\n  , uniform sampler2D dp\n#endif\n"
-"#if defined(GE) || defined(LT)\n  , uniform float ar\n#endif\n"
+"#if defined(GE) || defined(LT)\n  , uniform C ar\n#endif\n"
 ") : COLOR {\n"
-"  float4 o = vc;\n"
-"#ifdef PM\n  float4 x = tex2D(tx, uv);\n  o *= x;\n  o.rgb *= x.a;\n#elif defined(FLAT)\n  o.rgb *= tex2D(tx, uv).rgb;\n#elif defined(TEX)\n  o *= tex2D(tx, uv);\n#endif\n"
-"#ifdef LUT\n  float d = tex2D(dp, uv).r;\n  o *= tex2D(tx, float2((floor(d * 65536.0) + 0.5) / 256.0, 0.5));\n#endif\n"
+"  C4 o = vc;\n"
+"#ifdef PM\n  C4 x = tex2D(tx, uv);\n  o *= x;\n  o.rgb *= x.a;\n#elif defined(FLAT)\n  o.rgb *= (C3)tex2D(tx, uv).rgb;\n#elif defined(TEX)\n  o *= (C4)tex2D(tx, uv);\n#endif\n"
+"#ifdef LUT\n  float d = tex2D(dp, uv).r;\n  o *= (C4)tex2D(tx, float2((floor(d * 65536.0) + 0.5) / 256.0, 0.5));\n#endif\n"
 "#ifdef GE\n  if (o.a < ar) discard;\n#endif\n"
 "#ifdef LT\n  if (o.a >= ar) discard;\n#endif\n"
 "#ifdef FOG\n  o.rgb = lerp(fc, saturate(o.rgb), fg);\n#endif\n"
@@ -125,7 +125,10 @@ static const char fs_src[] =
  * vertici (dalla CPU, strisce illuminate, strisce colorate) x superficie x prova dell'alfa. Alle strisce servono tutte le superfici tranne LUT. */
 enum { SF_PLAIN, SF_TEX, SF_FLAT, SF_OVER, SF_PM, SF_LUT, SURFACES };   /* FLAT: l'alfa della texture non conta; OVER: alfa oltre 1; PM: colore moltiplicato per l'alfa; LUT: tavolozza letta con la profondità */
 typedef struct { GLuint id; GLint s, k, m, q, ar, u, fc, b; } Prog;
-static Prog progs[5][SURFACES][3][2];                                 /* l'ultimo: con la nebbia */
+static int full_;                                                        /* prova: programmi in precisione piena (gl_bench) */
+static Prog progs_[2][5][SURFACES][3][2];
+#define progs progs_[full_]
+                                 /* l'ultimo: con la nebbia */
 /* La nebbia serve ai fondali: vertici della CPU e strisce colorate, su texture comuni. Gli altri si disegnano senza. */
 static int foggy(int from, int sf) { (void)from; return sf != SF_LUT && sf != SF_PM; }
 static int boned(int from) { return from && from != ZK_RIGID; }
@@ -170,7 +173,12 @@ static GLuint shader(GLenum type, const char *src, int from, int sf, int test, i
     if (!strncmp(src, "#version", 8)) { h = (size_t)(strchr(src, '\n') - src) + 1; body = src + h; }
     /* solo ciò che cambia davvero qualcosa: così le varianti sono 45 invece di 150 */
     const int vertex = type == VERTEX;
-    snprintf(b, sizeof b, "%.*s%s%s%s%s%s%s", (int)h, src, vertex && sf != SF_LUT ? "" : sfs[sf], !vertex ? "" : from == ZK_TOON ? "#define LIT\n" : from == ZK_LINE ? "#define LINE\n" : "", vertex && boned(from) ? "#define SKIN\n" : "", vertex ? "" : tests[test], fog ? "#define FOG\n" : "", body);
+#ifdef __vita__
+    const char *const prec = vertex ? "" : full_ ? "#define C float\n#define C3 float3\n#define C4 float4\n" : "#define C half\n#define C3 half3\n#define C4 half4\n";
+#else
+    const char *const prec = "";
+#endif
+    snprintf(b, sizeof b, "%.*s%s%s%s%s%s%s%s", (int)h, src, prec, vertex && sf != SF_LUT ? "" : sfs[sf], !vertex ? "" : from == ZK_TOON ? "#define LIT\n" : from == ZK_LINE ? "#define LINE\n" : "", vertex && boned(from) ? "#define SKIN\n" : "", vertex ? "" : tests[test], fog ? "#define FOG\n" : "", body);
     GLuint o = glCreateShader(type);
     GLint ok = 0;
 #ifdef __vita__
@@ -332,9 +340,11 @@ static void attributes(const u8 *base);
 static void layout(int hw);
 /* Prove del banco (gl_bench): 512 tutte le texture 8x8, 1024 niente mescolanze, 2048 niente prove dell'alfa, 4096 un quarto dei pixel, 8192 niente
  * strisce della GPU, 16384 solo quelle, 32768 un solo indice su sei. */
-static GLuint tiny;
+static GLuint tiny; static int bench_rt;
 static int skipped(const PkCmd *c) {
-    return (g_gl_test & 1024 && c->d.blend) || (g_gl_test & 2048 && c->d.atest) || (g_gl_test & 8192 && c->d.hw) || (g_gl_test & 16384 && !c->d.hw);
+    return (g_gl_test & 1024 && c->d.blend) || (g_gl_test & 2048 && c->d.atest) || (g_gl_test & 8192 && c->d.hw) || (g_gl_test & 16384 && !c->d.hw)
+        || (g_gl_test & 1 << 17 && c->d.hw == ZK_LINE) || (g_gl_test & 1 << 18 && c->d.blend && c->d.atest) || (g_gl_test & 1 << 19 && c->d.blend && !c->d.atest) || (g_gl_test & 1 << 20 && c->d.atest)
+        || (g_gl_test & 1 << 21 && c->d.hw == ZK_RIGID) || (g_gl_test & 1 << 22 && (c->d.hw == ZK_TOON || c->d.hw == ZK_SKIN)) || (g_gl_test & 1 << 23 && c->d.rt != bench_rt);
 }
 /* ---- quanto si vede? ----
  * La GPU conta i pixel di un riquadro che passano la prova di profondità; la risposta si guarda una o due immagini dopo, senza aspettarla. */
@@ -365,7 +375,9 @@ enum { BONES_APART = 1 };
 #else
 enum { BONES_APART = 0 };
 #endif
+#ifdef __vita__
 static GLuint pbo;                                                      /* le ossa del pacchetto */
+#endif
 static const HwParams *uni_; static const float (*bone_)[3][4];         /* le matrici in uso: quelle del pacchetto o le intermedie */
 static void draw(const PkCmd *c) {
     Rt *r = &rt[c->d.rt];
@@ -433,6 +445,7 @@ static void draw(const PkCmd *c) {
     int x0 = c->d.sc[0] * r->dw / r->w, y0 = c->d.sc[1] * r->dh / r->h, x1 = (c->d.sc[2] * r->dw + r->w - 1) / r->w, y1 = (c->d.sc[3] * r->dh + r->h - 1) / r->h;
     if (cur.sc[0] != x0 || cur.sc[1] != y0 || cur.sc[2] != x1 || cur.sc[3] != y1) { glScissor(x0, y0, x1 - x0, y1 - y0); cur.sc[0] = x0; cur.sc[1] = y0; cur.sc[2] = x1; cur.sc[3] = y1; }
     if (g_gl_test & 32) glScissor(0, 0, r->dw, r->dh);
+    if (UNLIKELY(g_gl_test & 1 << 16)) glViewport(0, 0, 32, 32);
     if (g_gl_test & 4096) { glViewport(0, 0, r->dw / 2, r->dh / 2); glScissor(x0 / 2, y0 / 2, (x1 - x0) / 2, (y1 - y0) / 2); }
     if ((g_gl_test & 2) && !c->d.hw) {                                                /* vertici sciolti, dalla memoria: come prima degli indici */
         static PkVertex loose[65535];
@@ -556,13 +569,48 @@ static void gl_load(const Packet *p, int textures) {
         if (c->op == OP_TEXTURE) make_texture(c, p->texel);
     }
 }
+/* L'ordine dei disegni. La GPU a tasselli scarta da sola i pixel opachi coperti, ma non quelli ritagliati o mescolati: fra due barriere vanno prima gli
+ * opachi (raggruppati per stato, così se ne cambia meno), poi i ritagliati, poi il resto com'era. Barriera: ciò che non guarda la profondità, che legge
+ * l'alfa già scritta, che cambia bersaglio o ritaglio. */
+static u16 order[PK_CMDS];
+static int stays(const PkCmd *c) {
+    return c->op != OP_DRAW || !c->d.hw || c->d.ztest == ZT_ALWAYS || c->d.probe || c->d.lut || c->d.blend == BL_ADD_DST || c->d.blend == BL_MIX_DST || c->d.blend == BL_DATE_A || c->d.blend == BL_DATE_B || (c->d.tex != TEX_NONE && c->d.tex & TEX_RT);
+}
+static u64 looks(const PkCmd *c) { return (u64)c->d.uni << 48 | (u64)(c->d.hw & 7) << 45 | (u64)(c->d.bank & 31) << 40 | (u64)c->d.tex << 24 | (u64)(c->d.cull & 3) << 22 | (u64)(c->d.fog & 1) << 21 | (u64)(c->d.flat & 1) << 20 | (u64)(c->d.wrap & 15) << 16 | c->d.bone; }
+static u32 arrange(const Packet *p) {
+    static u16 a[3][PK_CMDS], next[PK_CMDS]; static struct { u64 key; u16 first, last; } g[PK_CMDS];
+    u32 n = 0, m[3] = { 0 }, ng = 0; const PkCmd *f = NULL;
+    for (u32 k = 0; k <= p->ncmd; k++) {
+        const PkCmd *const c = k < p->ncmd ? &p->cmd[k] : NULL;
+        if (c && c->op == OP_DRAW && c->early) continue;
+        const int bar = !c || stays(c) || (f && (c->d.rt != f->d.rt || c->d.cmask != f->d.cmask || memcmp(c->d.sc, f->d.sc, sizeof c->d.sc)));
+        if (bar) {
+            for (u32 j = 0; j < ng; j++) for (u32 q = g[j].first; q != 0xffff; q = next[q]) order[n++] = (u16)q;
+            for (int j = 1; j < 3; j++) { memcpy(order + n, a[j], m[j] * 2); n += m[j]; m[j] = 0; }
+            ng = 0; f = NULL;
+            if (!c) break;
+            if (stays(c)) { order[n++] = (u16)k; continue; }
+        }
+        f = c;
+        const int kind = c->d.blend || !c->d.zwrite || c->d.atest == AT_LT ? 2 : c->d.atest ? 1 : 0;
+        if (kind) { a[kind][m[kind]++] = (u16)k; continue; }
+        const u64 key = looks(c); u32 j = ng;
+        while (j-- > 0 && g[j].key != key) { }
+        next[k] = 0xffff;
+        if (j == ~0u) { g[ng].key = key; g[ng].first = g[ng].last = (u16)k; ng++; } else { next[g[j].last] = (u16)k; g[j].last = (u16)k; }
+    }
+    return n;
+}
+int g_no_order;
 static void gl_pass(const Packet *p, int again) {
     if (again) { cur.uni = -1; cur.bone = -1; cur.hw = -1; }              /* i buffer sono quelli, le matrici no */
     for (u32 k = 0; k < p->ncmd; k++) {
         const PkCmd *c = &p->cmd[k];
         if (c->early && c->op != OP_TEXTURE) { if (c->op == OP_TARGET) { if (!again) make_target(c); } else draw(c); }
     }
-    for (u32 k = 0; k < p->ncmd; k++) {
+    const int sorted = !g_no_order && p->ncmd <= PK_CMDS; const u32 n = sorted ? arrange(p) : p->ncmd;
+    for (u32 q = 0; q < n; q++) {
+        const u32 k = sorted ? order[q] : q;
         const PkCmd *c = &p->cmd[k];
         g_at[1] = k; g_at[2] = c->op;
         switch (c->op) {
@@ -653,10 +701,15 @@ void gl_film(unsigned t) {
 }
 /* Il banco: lo stesso pacchetto ridisegnato più volte cambiando una cosa alla volta, aspettando ogni volta la GPU. */
 void gl_bench(const Packet *p) {
-    static const struct { u32 test; const char *what; } T[] = { { 0, "tutto" }, { 1, "niente" }, { 4, "senza nebbia" }, { 64, "senza bersagli piccoli" }, { 512, "texture 8x8" }, { 1024, "senza mescolanze" }, { 2048, "senza prove alfa" },
-        { 4096, "un quarto dei pixel" }, { 8192, "senza strisce" }, { 16384, "solo strisce" }, { 32768, "un triangolo su sei" }, { 512 | 4096, "8x8 e un quarto" }, { 4 | 64 | 1024 | 2048, "solo opachi" }, { 0, "tutto" } };
+    static const struct { u32 test; const char *what; } T[] = { { 0, "tutto" }, { 1, "niente" }, { 1 << 16, "in 32x32 pixel" }, { 512, "texture 8x8" }, { 1024, "senza mescolanze" }, { 2048, "senza prove alfa" },
+        { 8192, "senza strisce" }, { 16384, "solo strisce" }, { 1 << 17, "senza sagome" }, { 1 << 18, "senza mescolanza+prova" }, { 1 << 19, "senza mescolanza sola" }, { 1024 | 2048, "solo opachi" }, { 1 << 21, "senza oggetti rigidi" },
+        { 1 << 22, "senza personaggi" }, { 1 << 23, "solo bersaglio grande" }, { 1 << 24, "precisione piena" }, { 1 << 25, "ordine del gioco" }, { 1 << 24 | 1 << 25, "tutti e due" }, { 0, "tutto" } };
+    { u32 most = 0; for (u32 k = 0, n[RT_SLOTS + POOL] = { 0 }; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW && ++n[p->cmd[k].d.rt] > most) { most = n[p->cmd[k].d.rt]; bench_rt = p->cmd[k].d.rt; } }
     static u8 white[256];
     u32 old = g_gl_test;
+#ifdef __vita__
+    full_ = 1; make_programs(); full_ = 0;
+#endif
     memset(white, 200, sizeof white);
     glGenTextures(1, &tiny); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tiny);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
@@ -666,15 +719,20 @@ void gl_bench(const Packet *p) {
     rt_log("BANCO: %u comandi, %u indici, %u vertici di rec, %u strisce", p->ncmd, p->nindex, p->nvert, p->nhv);
     for (u32 k = 0; k < sizeof T / sizeof *T; k++) {
         u64 cpu = 0, all = 0;
-        for (int j = 0; j < 14; j++) {
+        for (int j = 0; j < 9; j++) {
             g_gl_test = old | T[k].test | 16;
+            { const int o = g_no_order; full_ = g_gl_test >> 24 & 1; g_no_order = o | (int)(g_gl_test >> 25 & 1);
             u64 t0 = host_usec();
             forget(); gl_run(&p, 1); glFlush();
             u64 t1 = host_usec();
             glFinish();
             if (j >= 4) { cpu += t1 - t0; all += host_usec() - t0; }
+            full_ = 0; g_no_order = o; }
         }
-        rt_log("BANCO %-24s CPU %u.%02u ms, in tutto %u.%02u ms", T[k].what, (u32)(cpu / 10000), (u32)(cpu / 100 % 100), (u32)(all / 10000), (u32)(all / 100 % 100));
+        rt_log("BANCO %-24s CPU %u.%02u ms, in tutto %u.%02u ms", T[k].what, (u32)(cpu / 5000), (u32)(cpu / 50 % 100), (u32)(all / 5000), (u32)(all / 50 % 100));
     }
+    { u32 n[6][2] = { { 0 } }, bl[11][3] = { { 0 } }; for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW) { const PkCmd *c = &p->cmd[k]; n[c->d.hw][0]++; n[c->d.hw][1] += c->d.count / 3; bl[c->d.blend][c->d.atest]++; }
+      rt_log("BANCO disegni/triangoli: cpu %u/%u sagome %u/%u rigidi %u/%u fumetto %u/%u scheletro %u/%u", n[0][0], n[0][1], n[1][0], n[1][1], n[2][0], n[2][1], n[3][0], n[3][1], n[4][0], n[4][1]);
+      for (int k = 0; k < 11; k++) if (bl[k][0] | bl[k][1] | bl[k][2]) rt_log("BANCO mescolanza %d: senza prova %u, >= %u, < %u", k, bl[k][0], bl[k][1], bl[k][2]); }
     g_gl_test = old; benching = 0; forget();
 }

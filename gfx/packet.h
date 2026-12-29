@@ -56,7 +56,7 @@ void rec_tick(int flip, u32 us);                                        /* un vb
 extern int g_smooth, g_smooth_steps;                                                    /* immagini intermedie tra un passo del gioco e il prossimo */
 void gl_run(const Packet *const *p, u32 n);                                           /* solo dal thread GL */
 void gl_bench(const Packet *p);                                         /* prove: quanto costa alla GPU ogni cosa */
-extern u32 g_bench;                                                     /* indici minimi del pacchetto da mettere sul banco, 0 mai */
+extern u32 g_bench;                                                     /* pacchetto da mettere sul banco: sotto 30000 il primo da quel vblank, sopra il primo con almeno tanti indici; 0 mai */
 void gl_present(int rt);
 extern struct GlStats { u32 draws, scenes; u64 us[4]; } g_gl;           /* us: scambio, inizio scena, lettura della profondità, caricamento */
 extern u32 g_gl_test;                                                    /* prove: 1 nessun disegno, 2 senza indici, 4 senza profondità letta, 8 attesa della GPU a ogni immagine, 16 niente texture nuove, 32 niente ritaglio, 64 niente bersagli piccoli */

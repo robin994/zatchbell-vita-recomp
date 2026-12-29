@@ -461,7 +461,7 @@ static void gl_thread(void *u) {
         if (g_smooth == 2 && p->end) g_smooth_steps = g_pace ? paced_steps(p->ticks) : smooth_steps();
         gl_run(v, n);
         if (g_steps_max && p->end && g_steps_n < g_steps_max) g_steps[g_steps_n++] = (StepTrace){ (u32)host_usec(), p->at, p->ticks, (u32)g_smooth_steps, g_smoothed.moved };
-        if (g_bench && p->end && p->nindex >= g_bench) { g_bench = 0; gl_bench(p); }
+        if (g_bench && p->end && (g_bench < 30000 ? g_vblanks >= g_bench : p->nindex >= g_bench)) { g_bench = 0; gl_bench(p); }
         g_pipe.gl += host_usec() - t;
         { static u32 images, cmds, index; static u64 before, swap;
           for (u32 j = 0; j < n; j++) { cmds += v[j]->ncmd; index += v[j]->nindex; }
