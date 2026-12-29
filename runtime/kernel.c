@@ -155,6 +155,9 @@ static void preempt(void) {
 int kernel_ie(void) { return ie; }
 int kernel_in_irq(void) { return in_irq; }
 void cop0_ie(Ctx *c, int on) { (void)c; IMPURE(); ie = on; if (on && g_irq) guest_irq(); }
+/* DiIntr e EIntr del gioco (0x243080, 0x2430d8): stanno attorno a ogni conto con le matrici, migliaia di volte a passo. Rendono se erano accesi. */
+void hle_di(Ctx *c) { IMPURE(); c->r[2].w[0] = ie != 0; c->r[2].w[1] = 0; ie = 0; }
+void hle_ei(Ctx *c) { IMPURE(); const u32 was = ie != 0; ie = 1; if (UNLIKELY(g_irq)) guest_irq(); c->r[2].w[0] = was; c->r[2].w[1] = 0; }
 void kernel_raise_intc(int cause) { intc_pend |= 1u << cause; g_irq = 1; }
 void kernel_raise_dmac(int ch) { dmac_pend |= 1u << ch; g_irq = 1; }
 void kernel_post(u32 fn, u32 a0, u32 a1) {

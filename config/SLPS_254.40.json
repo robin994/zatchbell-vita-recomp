@@ -1,49 +1,51 @@
 {
- "hle": {
-  "0x0023d348": "hle_zero",
-  "0x0023dae0": "hle_sif_bind",
-  "0x0023dcb0": "hle_sif_call",
-  "0x0023ed38": "hle_open",
-  "0x0023efc0": "hle_close",
-  "0x0023f378": "hle_read",
-  "0x0023f5d8": "hle_write",
-  "0x00241510": "hle_zero",
-  "0x00241af0": "hle_zero",
-  "0x00242a40": "hle_load_module",
-  "0x00242f20": "hle_one",
-  "0x00242f70": "hle_one",
-  "0x002430f0": "hle_zero",
-  "0x00243450": "hle_zero",
-  "0x00243808": "hle_zero",
-  "0x00245620": "hle_zero",
-  "0x002457a8": "hle_zero",
-  "0x0023b040": "hle_syncv",
-  "0x002335e0": "hle_printf",
-  "0x00228d60": "hle_zero",
-  "0x00243218": "hle_zero",
-  "0x00243950": "hle_timer2_count",
-  "0x00243960": "hle_timer2_mode",
-  "0x00243970": "hle_timer2_comp"
- },
- "override": {
-  "0x001e3a78": "zatch_text",
-  "0x001d2210": "zatch_frame",
-  "0x001d94a8": "zatch_vsync",
-  "0x002285a0": "zatch_lens"
- },
- "frame": [],
- "cut": [],
- "roots": [],
- "vu_entries": {
-  "A": [
-   "0",
-   "4",
-   "8",
-   "c",
-   "10",
-   "14",
-   "18"
-  ]
- },
- "ahead": {}
+    "hle": {
+        "0x0023d348": "hle_zero",
+        "0x0023dae0": "hle_sif_bind",
+        "0x0023dcb0": "hle_sif_call",
+        "0x0023ed38": "hle_open",
+        "0x0023efc0": "hle_close",
+        "0x0023f378": "hle_read",
+        "0x0023f5d8": "hle_write",
+        "0x00241510": "hle_zero",
+        "0x00241af0": "hle_zero",
+        "0x00242a40": "hle_load_module",
+        "0x00242f20": "hle_one",
+        "0x00242f70": "hle_one",
+        "0x002430f0": "hle_zero",
+        "0x00243450": "hle_zero",
+        "0x00243808": "hle_zero",
+        "0x00245620": "hle_zero",
+        "0x002457a8": "hle_zero",
+        "0x0023b040": "hle_syncv",
+        "0x002335e0": "hle_printf",
+        "0x00228d60": "hle_zero",
+        "0x00243218": "hle_zero",
+        "0x00243950": "hle_timer2_count",
+        "0x00243960": "hle_timer2_mode",
+        "0x00243970": "hle_timer2_comp",
+        "0x00243080": "hle_di",
+        "0x002430d8": "hle_ei"
+    },
+    "override": {
+        "0x001e3a78": "zatch_text",
+        "0x001d2210": "zatch_frame",
+        "0x001d94a8": "zatch_vsync",
+        "0x002285a0": "zatch_lens"
+    },
+    "frame": [],
+    "cut": [],
+    "roots": [],
+    "vu_entries": {
+        "A": [
+            "0",
+            "4",
+            "8",
+            "c",
+            "10",
+            "14",
+            "18"
+        ]
+    },
+    "ahead": {}
 }
