@@ -100,7 +100,7 @@ void zlots_flush(void) {
     run.m.n = run.r.ni; run.m.alpha = (lo > 255 ? 255 : lo) | (hi > 255 ? 255 : hi) << 8;
     HwMesh m = run.m; HwRun r = run.r;
     run.r.ni = 0;                                                 /* open() ripassa da qui */
-    u8 *o = g_hw_sink.open(&m, params + bones + size);
+    u8 *o; PART(1, 45, o = g_hw_sink.open(&m, params + bones + size));
     if (params) { memcpy(o, &extra.par, params); o += params; }
     if (bones) { memcpy(o, extra.head, bones); o += bones; }
     memcpy(o, &r, size);
@@ -189,10 +189,11 @@ int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
     if (l->state < LIVE || num != 1 + l->n * (skin ? 6u : 4u) || !bank_alive(l->bank, l->gen) || top + 0x89 + 3u * l->n > 1024) return 0;
     if (toon && (v->mem[0x107].w[0] & 0xffff) != 0x8000) return 0;
     const u32 t = images & (PHASES - 1);
-    if (t * 32 + 16 <= num * 16 && part_of(p, num * 16, t) != l->part[t]) return 0;      /* se ne occupa zlot() */
+    if (t * 32 + 16 <= num * 16) { u16 h; PART(1, 46, h = part_of(p, num * 16, t)); if (h != l->part[t]) return 0; }      /* se ne occupa zlot() */
     if (UNLIKELY(l->state == LIVE)) { u32 w[4]; memcpy(w, p + num * 16, 16); if (w[0] | w[1] || (w[2] != 0x10000000 && w[2] != 0x11000000 && w[2]) || w[3] != 0x17000000) return 0; l->state = SURE; }
     l->seen = (u16)images;
-    add(l, v, skin, toon);
+    g_zlots.quick++;
+    PART(1, 44, add(l, v, skin, toon));
     return 1;
 }
 int zlot(const Vu *v, const u8 *p, u32 n, int skin, int toon) {

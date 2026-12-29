@@ -192,7 +192,7 @@ static void feed(const u8 *d, u32 n);
 extern void (*g_vu_probe)(const Vu *, u32);
 static int held_on;                                                    /* il pezzo resta dov'è fino a vif1_release: un lotto in prestito può aspettare il suo avvio nel pezzo dopo */
 static void lent_write(void);
-void vif1_feed_held(const u8 *d, u32 n) { held_on = 1; feed(d, n); held_on = 0; }
+void vif1_feed_held(const u8 *d, u32 n) { held_on = 1; PART(1, 43, feed(d, n)); held_on = 0; }
 static void tile_out(void);
 void vif1_release(void) { tile_out(); lent_write(); vu_settle_all(); }
 void vif1_feed(const u8 *d, u32 n) {
@@ -371,9 +371,9 @@ int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     const u32 num = w[1] >> 16 & 255;
     if (!g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
     if (UNLIKELY(tile_n) && w[1] >> 24 != 0x50) tile_out();
-    if ((w[1] & 0xff00ffff) != 0x6c008000) return !(carry_n | direct_left | open_left | whole_) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same && again(w[0], w[1], d, n);
+    if ((w[1] & 0xff00ffff) != 0x6c008000) return !(carry_n | direct_left | open_left | whole_) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same && ({ int r_; PART(1, 42, r_ = again(w[0], w[1], d, n)); r_; });
     if (w[0] || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
-    if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !zlot_fast(&vu1, vif.tops, d, num)) return 0;
+    if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !({ int r_; PART(1, 41, r_ = zlot_fast(&vu1, vif.tops, d, num)); r_; })) return 0;
     lot_runs++; g_gfx.mscal++; g_vu_static++; g_gfx.kicks++;
     vu1.top = (u16)vif.tops; vu1.itop = (u16)vif.itops;
     vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);

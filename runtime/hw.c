@@ -172,7 +172,7 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         extern int g_ahead;                                     /* gfx/unpack.c */
         if (!g_ahead) { }
         else if (id == 5) { __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1))); __builtin_prefetch(g_ram + (addr & (RAM_SIZE - 1)) + 32); __builtin_prefetch(t + 16); __builtin_prefetch(t + 48); }
-        else if (id == 1) { __builtin_prefetch(t + 16 + qwc * 16); __builtin_prefetch(t + 48 + qwc * 16); }
+        else if (id == 1) { __builtin_prefetch(t + 16 + qwc * 16); __builtin_prefetch(t + 48 + qwc * 16); if (pair) zlot_ahead(t + 32 + qwc * 16); }     /* un lotto in fila: i dati del prossimo cominciano dopo la sua etichetta */
         else if (id == 3 && pair) {                                         /* lotti in fila: le etichette sono contigue, si guarda due più in là */
             __builtin_prefetch(t + 64);
             u32 w; memcpy(&w, t + 32, 4); if (w >> 28 == 3) { memcpy(&w, t + 36, 4); if (w < RAM_SIZE) zlot_ahead(g_ram + w); }
@@ -181,7 +181,8 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         /* dopo il tag i dati seguono di solito in memoria: un pezzo solo */
         if (!tags) { if (qwc) feed(u, d, qwc * 16); }                        /* CNK: TTE spento, i codici stanno nei dati */
         else if (!qwc && pair && !memcmp(t + 8, "\0\0\0\0\0\0\0", 8)) { }             /* due NOP */
-        else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else if (!qwc || !pair || !pair(t + 8, d, qwc * 16)) { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
+        else if (qwc && pair && pair(t + 8, d, qwc * 16)) { }
+        else if (d == t + 16) feed(u, t + 8, 8 + qwc * 16); else { feed(u, t + 8, 8); if (qwc) feed(u, d, qwc * 16); }
         if (tag >> 31 && tadr_tie) return;                                   /* irq + tie */
         switch (id) {
         case 0: case 7: return;

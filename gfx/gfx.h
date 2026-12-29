@@ -104,7 +104,7 @@ void vif1_forget(void);
 int vif1_pair(const u8 *code, const u8 *d, u32 n);       /* vif.c: un comando arrivato da solo e il pezzo dopo; 1 se era un lotto conosciuto ed è fatto */
 void zlots_image(void); void zlots_forget(void);
 extern int g_zlots_off;
-extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes, runs, pieces; } g_zlots;
+extern struct ZlotStats { u32 hits, verts, built, changed, refused, full, params, bones, palettes, runs, pieces, quick; } g_zlots;
 const HwVertex *lots_bank(u32 k);
 const HwSkin *lots_skin(u32 k);
 extern _Atomic u32 g_bank_ver[LOT_BANKS];
