@@ -5,8 +5,8 @@
  * gl.c) fa i conti di vu_zatch.c con le costanti e le ossa di adesso.
  *   - Sono 5000-7000 lotti a immagine, da sei vertici l'uno: costa il lotto, non i vertici. Al GS vanno file intere di lotti con lo stesso stato
  *     (HwRun), quasi sempre un solo tratto di indici perché nel banco stanno nell'ordine in cui il modello li manda.
- *   - Un lotto conosciuto si riconosce dall'indirizzo, senza leggerne il tag (zlot_fast). A ogni immagine se ne rilegge una riga di cache su
- *     sedici, a turno: se cambia qualcosa si torna alla strada della CPU.
+ *   - Un lotto conosciuto si riconosce dall'indirizzo, senza leggerne il tag (zlot_fast). A ogni immagine un lotto su quattro rilegge una riga
+ *     di cache su sedici, a turno (my_turn): se cambia qualcosa si torna alla strada della CPU, e per un po' si controllano tutti.
  *   - Costanti e ossa si confrontano solo se vif.c ha scritto in quella parte della memoria VU (g_zlot_const, g_zlot_bone).
  * Le ossa: ogni lotto ne usa poche e il gioco le carica un po' per volta. La tavolozza cresce finché un osso già usato non cambia; solo allora se ne
  * comincia un'altra, così un personaggio intero sta in un disegno solo. */
@@ -27,7 +27,12 @@ static Lot lots[SLOTS + WAYS];
 struct ZlotStats g_zlots;
 int g_zlots_off;                                                  /* prove: gpu=0, tutto dalla CPU */
 u32 g_zlot_const = 1, g_zlot_bone = 1;                            /* versioni di 0x100-0x110 e delle ossa in memoria VU */
-static u32 images;
+static u32 images, alarm_;
+/* A chi tocca il controllo: un lotto su quattro a immagine, che intanto rileggono una delle sedici righe; per otto immagini tutti, appena se ne trova uno
+ * cambiato (un'arena nuova al posto della vecchia ne cambia migliaia insieme). Gli altri non toccano né i dati né la seconda riga della scheda. */
+static inline int my_turn(u32 at) { return !(((at >> 4) * 0x9e3779b1u >> 13 ^ images) & 3) || (s32)(alarm_ - images) > 0; }
+static inline u32 phase_now(void) { return images >> 2 & (PHASES - 1); }
+static void changed(void) { alarm_ = images + 9; g_zlots.changed++; }
 
 typedef union { float f[4]; u32 w[4]; } __attribute__((packed, aligned(4), may_alias)) Q;
 static u16 part_of(const u8 *d, u32 size, u32 phase) {
@@ -177,7 +182,8 @@ INL u32 home(u32 at) { return (at >> 4) * 0x9e3779b1u >> 17; }
 void zlot_ahead(const u8 *p) {                                    /* il lotto che viene dopo: la sua scheda e la riga da controllare */
     if (p < g_stable_lo || p >= g_stable_hi) return;
     const Lot *const l = &lots[home((u32)(p - g_stable_lo))];
-    __builtin_prefetch(l); __builtin_prefetch((const u8 *)l + 32); __builtin_prefetch(p + (images & (PHASES - 1)) * 32);
+    __builtin_prefetch(l);
+    if (my_turn((u32)(p - g_stable_lo))) { __builtin_prefetch((const u8 *)l + 32); __builtin_prefetch(p + phase_now() * 32); }
 }
 /* Un lotto conosciuto: 1 se è fatto. num: quadword del lotto; dietro, nel pezzo, ci devono essere solo NOP, NOP, FLUSH e l'avvio. */
 int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
@@ -188,10 +194,12 @@ int zlot_fast(const Vu *v, u32 top, const u8 *p, u32 num) {
     while (l->at != at + 1 || l->kind != kind) if (++l == e) return 0;
     if (l->state < LIVE || num != 1 + l->n * (skin ? 6u : 4u) || !bank_alive(l->bank, l->gen) || top + 0x89 + 3u * l->n > 1024) return 0;
     if (toon && (v->mem[0x107].w[0] & 0xffff) != 0x8000) return 0;
-    const u32 t = images & (PHASES - 1);
-    if (t * 32 + 16 <= num * 16) { u16 h; PART(1, 46, h = part_of(p, num * 16, t)); if (h != l->part[t]) return 0; }      /* se ne occupa zlot() */
+    if (my_turn(at)) {
+        const u32 t = phase_now();
+        if (t * 32 + 16 <= num * 16) { u16 h; PART(1, 46, h = part_of(p, num * 16, t)); if (h != l->part[t]) return 0; }      /* se ne occupa zlot() */
+        l->seen = (u16)images;
+    }
     if (UNLIKELY(l->state == LIVE)) { u32 w[4]; memcpy(w, p + num * 16, 16); if (w[0] | w[1] || (w[2] != 0x10000000 && w[2] != 0x11000000 && w[2]) || w[3] != 0x17000000) return 0; l->state = SURE; }
-    l->seen = (u16)images;
     g_zlots.quick++;
     PART(1, 44, add(l, v, skin, toon));
     return 1;
@@ -203,9 +211,9 @@ int zlot(const Vu *v, const u8 *p, u32 n, int skin, int toon) {
     Lot *const h = &lots[home(at)], *l = NULL;
     for (u32 k = 0; k < WAYS && !l; k++) if (h[k].at == at + 1 && h[k].kind == kind) l = &h[k];
     if (l && l->n == n && l->state >= LIVE && bank_alive(l->bank, l->gen)) {
-        const u32 t = images & (PHASES - 1);
+        const u32 t = phase_now();
         l->seen = (u16)images;
-        if (t * 32 + 16 <= size && part_of(p, size, t) != l->part[t]) { l->state = NEW; l->missed++; g_zlots.changed++; return 0; }
+        if (t * 32 + 16 <= size && part_of(p, size, t) != l->part[t]) { l->state = NEW; l->missed++; changed(); return 0; }
     } else {
         if (!l) {
             for (u32 k = 0; k < WAYS && !l; k++) if (!h[k].at || (u16)(images - h[k].seen) > 60) l = &h[k];
