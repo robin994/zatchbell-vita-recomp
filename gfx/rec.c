@@ -475,7 +475,7 @@ found:
 }
 
 /* ---- lotti ---- */
-enum { VEIL = 20 };
+enum { VEIL = 20, SHAPE = 85 };                                         /* pixel sfumati ogni cento visibili: fin qui è un ritaglio, fin qui una sagoma col bordo morbido; oltre è fumo, ombra, nuvola */
 int g_one_pass = 56;                                                   /* alfa minima, su 128; 0: due passate come il gioco */
 static int prev_ok;                                                     /* l'ultimo comando è un lotto a cui si può aggiungere */
 static struct { u32 pack, cmd, uni_pack, uni; int ok; u8 in[2]; u32 lo, hi; float su, sv, move[6]; int moved; u32 bone_pack, bone_ver, bone; int calm; } hw_last;                               /* l'ultima messa nel pacchetto */
@@ -593,7 +593,7 @@ static void hw_lines(void) {
     hw_last.ok = 0; prev_ok = 0;
 }
 /* Fine di una fila di lotti con lo stesso stato del GS: le sagome rimaste, poi la seconda passata (solo i pixel bocciati) di tutta la fila. */
-static struct { u32 first; int on; u8 zwrite, cmask; } twice;
+static struct { u32 first; int on; u8 zwrite, cmask, atest, blend; } twice;
 static void hw_close(void) {
     hw_lines();
     if (!twice.on) return;
@@ -601,7 +601,7 @@ static void hw_close(void) {
     for (u32 k = twice.first, e = pk->ncmd; k < e; k++) {
         if (!pk->cmd[k].d.count) continue;
         PkCmd *c = &pk->cmd[pk->ncmd++];
-        *c = pk->cmd[k]; c->d.atest = AT_LT; c->d.zwrite = twice.zwrite; c->d.cmask = twice.cmask; g_rec.second++;
+        *c = pk->cmd[k]; c->d.atest = twice.atest; c->d.zwrite = twice.zwrite; c->d.cmask = twice.cmask; if (twice.blend) c->d.blend = twice.blend; g_rec.second++;
     }
 }
 /* Gli stessi conti dello shader, per i pochi casi in cui i vertici servono qui (composizioni piccole, maschere nell'alfa). paint: il colore non conta. */
@@ -771,6 +771,10 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     /* Erba, chiome e capelli: il gioco disegna i pixel quasi pieni con la profondità e poi, in una seconda passata, le sfumature del bordo senza. Se
      * il modello è pieno (trasparente è solo la texture) basta una passata ritagliata a mezza alfa: metà dei disegni e dei pixel, e niente mescolanza. */
     if (two && g_one_pass && afail == 1 && d.d.blend == BL_MIX && d.d.zwrite && !date && solid >= 127 && tmax >= 126 && veil <= VEIL) { two = 0; d.d.blend = BL_OFF; d.d.aref = (u8)(aref < g_one_pass ? aref : g_one_pass); }
+    /* Le stesse, ma con larghe sfumature (il piede dei ciuffi, le reti): mescolare, scartare e scrivere la profondità nello stesso disegno è ciò che alla GPU
+     * costa di più (metà dell'immagine). Prima il pieno, ritagliato e senza mescolanza; poi tutto mescolato, senza scarto e senza profondità. */
+    int soft = 0;
+    if (two && g_one_pass && afail == 1 && d.d.blend == BL_MIX && d.d.zwrite && !date && solid >= 127 && tmax >= 126 && veil <= SHAPE) { soft = 1; d.d.blend = BL_OFF; }
     if (!d.d.cmask && !d.d.zwrite) return;
     if (s->fge && !small(&rts[rt]) && !d.d.lut) { d.d.fog = 1; d.d.fogcol[0] = (u8)s->fogcol; d.d.fogcol[1] = (u8)(s->fogcol >> 8); d.d.fogcol[2] = (u8)(s->fogcol >> 16); }
     if (hw.m && (small(&rts[rt]) || d.d.lut || (d.d.cmask == 8 && !s->tme))) { hw_by_cpu(s, -1, lo, hi); return; }
@@ -872,9 +876,9 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
         c->d.blend = BL_DATE_B; c->d.cmask |= 8;
         prev_ok = 0;
     }
-    if (two && hw.m && !date) { if ((afail == 1 && cm) || (afail == 2 && zw)) { twice.on = 1; twice.first = pk->ncmd - 1; twice.zwrite = afail == 1 ? 0 : d.d.zwrite; twice.cmask = afail == 1 ? d.d.cmask : 0; } }
+    if (two && hw.m && !date) { if ((afail == 1 && cm) || (afail == 2 && zw)) { twice.on = 1; twice.first = pk->ncmd - 1; twice.zwrite = afail == 1 ? 0 : d.d.zwrite; twice.cmask = afail == 1 ? d.d.cmask : 0; twice.atest = soft ? 0 : AT_LT; twice.blend = soft ? BL_MIX : 0; } }
     else if (two && ((afail == 1 && cm) || (afail == 2 && zw))) {         /* seconda passata: solo i pixel bocciati */
-        d.d.atest = AT_LT;
+        d.d.atest = AT_LT; if (soft) { d.d.atest = 0; d.d.blend = BL_MIX; }
         if (afail == 1) d.d.zwrite = 0; else d.d.cmask = 0;
         pk->cmd[pk->ncmd++] = d;
         g_rec.second++;
