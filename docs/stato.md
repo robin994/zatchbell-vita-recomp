@@ -2,7 +2,7 @@
 
 ## Fatto e visto funzionare
 - Titolo, menu, scena della storia, primo combattimento e pausa: sul Mac e su Vita3K (col VPK, ATTRIBUTE2=12).
-- Testi e voci JP/EN indipendenti, cambio durante il gioco (runtime/lang.c, runtime/text.c). Il cambio al volo è provato sul Mac.
+- Testi e voci JP/EN indipendenti, cambio durante il gioco (runtime/lang.c, runtime/text.c). Il cambio al volo è provato sul Mac e sulla console.
 - 60 immagini al secondo: la logica va già a passi da 1/60 e recupera i vblank passati; `zatch_vsync` (0x1d94a8) sveglia il ciclo a ogni vblank
   invece che ogni 2. Il timer di gioco scorre quasi uguale a 30 e a 60 (confronto a occhio, non misura).
 - 16:9 vero: `zatch_lens` (0x2285a0) allarga la lente; rec.c restringe il 2D verso il centro. Schermate solo 2D: 4:3 al centro.
@@ -50,10 +50,18 @@
   GPU con i suoi indici; lo shader (`hw_src` in gl.c) rifà i conti di vu_zatch.c: matrice, ossa, luci, nebbia, contorno nero.
 - `w` davanti alla camera è negativa: la matrice va moltiplicata per il segno di C (z/w = 32768 + C/w).
 - Al GS vanno file di lotti con lo stesso stato (`HwRun`): 5000-8000 lotti a immagine diventano 600-1000 file, quasi sempre un solo tratto di indici.
-- Strada breve (`vif1_pair`): lotto riconosciuto dall'indirizzo nell'etichetta DMA, senza leggerlo. A turno se ne ricontrolla una riga di cache su sedici.
+- Strada breve (`vif1_pair`): lotto riconosciuto dall'indirizzo nell'etichetta DMA, senza leggerlo. Un lotto su quattro a immagine ricontrolla una riga di
+  cache su sedici; tutti, per 8 immagini, appena uno risulta cambiato.
 - Costanti e ossa si confrontano solo se vif.c ha scritto in quella parte della memoria VU (`g_zlot_const`, `g_zlot_bone`).
 - Sagome nere rimandate alla fine del personaggio; alfa 127 su 128 vale opaca; erba e chiome con texture senza sfumature vere (`VEIL`) in una passata sola.
+- Erba e reti con larghe sfumature (`SHAPE`): prima il pieno ritagliato, poi tutto mescolato senza scarto e senza profondità.
 - Foto sul Mac, GPU contro CPU: poche centinaia di componenti su 1,5 milioni oltre 8 livelli. Per confronto sulla console: `gpu=0`.
+- Aperto: nelle immagini di un colpo a segno (una ventina) raggi e alone hanno tinte e lunghezze diverse da `HWOFF=1`. Non è dovuto a lotti vecchi né all'erba.
+
+## Costanti dei disegni (tools/build_vitagl.sh)
+- vitaGL le tiene in un anello solo per tutte le immagini in coda, 2 MB di serie, e ricopia tutto il blocco (3,3 KB con le ossa) a ogni cambiamento. In media sono
+  0,6 MB a immagine, 1,9 quando un colpo va a segno: le nuove coprivano quelle ancora da leggere (terreno nero, erba a rettangoli pieni). Ora 8 MB.
+- Prova: con 700 KB il guasto compare subito in ogni scena. Sul Mac non si può vedere. Il VPK si ricollega da solo se cambia libvitaGL.a (`LINK_DEPENDS`).
 
 ## Logica nativa (runtime/gmath.c, `hle_di`/`hle_ei` in runtime/kernel.c)
 - DiIntr/EIntr, prodotto, copia, identità, spostamento, normalizzazione, rotazioni e `sqrtf`: stessi risultati bit per bit.
@@ -61,6 +69,9 @@
 
 ## Pannello EXTRA (runtime/panel.c)
 - SELECT + START: testi e voci, giapponese o inglese, indipendenti. Scelta salvata in `ur0:data/zatch-opzioni.txt`; vale dal caricamento successivo. Sul Mac `PANNELLO=file.ppm`.
+- In combattimento il gioco riusa la memoria del carattere: i 36 segni del pannello si copiano all'avvio, riconosciuti dall'impronta.
+- Provato sulla console: aperto nell'avviso iniziale e in combattimento, giapponese, inglese e misto (testi inglesi, voci giapponesi); scelta riletta al riavvio.
+  Le voci sono controllate dal registro e sul Mac, non ascoltate sulla console.
 
 ## Misure sulla console (combattimento avviato, vblank 5700-7000, due corse per parte alternate)
 | | immagini/s | VU ms | GS ms | EE ms | vblank/s |
@@ -72,6 +83,15 @@
 - Il gioco va a velocità giusta: 16 s di cronometro in 16,7 s reali, contro circa 21 prima (la copia faceva perdere vblank, e la logica fa un passo a vblank contato).
 - Confrontare solo a combattimento avviato: a pari vblank le due strade sono in punti diversi della presentazione.
 
+Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una corsa ciascuna, vblank 4200-6700; velocità di gioco giusta, 60 vblank/s):
+| | immagini/s | VU ms | GS ms | GL ms | EE ms |
+|---|---|---|---|---|---|
+| animazione e matrici native | 47,7 | 15,3 | 16,0 | 18,2 | 16,5 |
+| tessere veloci (con campioni) | 53,1 | 15,0 | 10,5 | 16,9 | 15,6 |
+| meno righe per lotto, `limite=0` | 54,3 | 12,8 | 11,1 | 17,9 | 14,1 |
+| erba in due tempi | 51,2 | 13,7 | 11,2 | 18,0 | 15,1 |
+- GL comprende 3,5-6,5 ms di attesa della GPU. Il banco (`banco=100000`, scena d'ingresso) dà 30 ms per l'immagine intera, 10 di CPU; senza strisce della GPU 7,7.
+
 ## Testi e voci inglesi, filmati
 - `tools/english.py` prende dalla ISO americana testi, voci e scene (4913 file); 2358 sono identici nel disco giapponese e si leggono da lì.
   Il resto fa 276 MB contro 1984. Metà della ISO americana è `DAMY.DA`, riempimento.
@@ -81,7 +101,7 @@
   MPEG valide, niente nomi di IPU o MPEG nell'eseguibile. Le scene della storia sono immagini, testi e voce (`.vo`): H.264 e SceAvPlayer non servono.
 
 ## Da fare
-- VU sulla console: circa 50 ms a immagine in combattimento, ne servono meno di 16,7. È il limite attuale.
+- 60 immagini al secondo stabili: vedi l'ultima tabella delle misure; il limite è GL e GPU, poi la VU.
 - HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
 - Mai provati: salvataggio e caricamento, altre modalità (arcade, minigiochi, galleria), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).

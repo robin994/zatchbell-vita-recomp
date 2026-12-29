@@ -38,6 +38,7 @@ if(PARTS)
   target_compile_definitions(zatch PRIVATE PARTS)
 endif()
 target_link_options(zatch PRIVATE -Wl,-Map=${CMAKE_BINARY_DIR}/zatch.map)
+set_target_properties(zatch PROPERTIES LINK_DEPENDS ${ZATCH_VITAGL}/libvitaGL.a)      # libreria rifatta: si ricollega
 target_link_libraries(zatch PRIVATE ${ZATCH_VITAGL}/libvitaGL.a vitashark mathneon SceShaccCgExt taihen_stub SceShaccCg_stub
   SceCommonDialog_stub SceGxm_stub SceDisplay_stub SceAppMgr_stub SceAppUtil_stub ScePgf_stub SceKernelDmacMgr_stub SceSysmem_stub SceIofilemgr_stub SceSysmodule_stub
   SceAudio_stub SceCtrl_stub SceTouch_stub kubridge_stub_weak ScePower_stub SceProcessmgr_stub SceKernelThreadMgr_stub SceLibKernel_stub SceRtc_stub pthread stdc++ m)
