@@ -628,6 +628,9 @@ static void gl_pass(const Packet *p, int again) {
         default: if (benching) break; { u64 t = host_usec(); gl_present(c->f.rt); g_gl.us[0] += host_usec() - t; }
         }
     }
+    { static int nf; static u32 dr, ix, tri[6]; static int on = -1; if (on < 0) on = getenv("CONTI") != NULL;                 /* una riga a immagine: disegni e triangoli per tipo */
+      if (on) { for (u32 k = 0; k < p->ncmd; k++) if (p->cmd[k].op == OP_DRAW) { dr++; ix += p->cmd[k].d.count; tri[p->cmd[k].d.hw] += p->cmd[k].d.count / 3; }
+        if (p->end) { printf("CONTI %d disegni %u indici %u | cpu %u sagome %u rigidi %u fumetto %u scheletro %u\n", nf++, dr, ix, tri[0], tri[1], tri[2], tri[3], tri[4]); dr = ix = 0; memset(tri, 0, sizeof tri); } } }
     { static int nf; char *e = getenv("CMDS"); int at = nf; nf += (int)p->end; if (e && at == atoi(e)) for (u32 k = 0; k < p->ncmd; k++) { const PkCmd *c = &p->cmd[k]; if (c->op == OP_DRAW) printf("%u rt%d%s tex%x lut%d bl%d at%d zt%d zw%d cm%d hw%d u%u b%u c%u k%u sc %d,%d,%d,%d n%u\n", k, c->d.rt, c->early ? "E" : "", c->d.tex, c->d.lut, c->d.blend, c->d.atest, c->d.ztest, c->d.zwrite, c->d.cmask, c->d.hw, c->d.uni, c->d.bone, c->d.cull, c->d.bank, c->d.sc[0], c->d.sc[1], c->d.sc[2], c->d.sc[3], c->d.count); else printf("%u op%d\n", k, c->op); } }
     g_at[2] = 200;
 }
