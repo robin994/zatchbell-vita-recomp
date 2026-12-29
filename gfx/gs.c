@@ -617,6 +617,22 @@ int gif_tile(const u8 *d, u32 qwc) {
     g_tile = NULL;
     return 1;
 }
+/* Una fila di tessere (vif1_tile): la prima intera, le altre solo texel e angoli. */
+static int tile_like(const u8 *f) { return tile_owed && g_backend->tile && !memcmp(tile_now, f, 96) && !memcmp(tile_now + 160, f + 160, 64) && !memcmp(tile_now + 232, f + 232, 24) && !memcmp(tile_now + 264, f + 264, 8); }
+void gif_tiles(const u8 *d, u32 n) {
+    u8 f[TILE] __attribute__((aligned(16))); const u8 *last = NULL;
+    memcpy(f, d, TILE); gif_feed(2, f, TILE / 16);
+    int like = tile_like(f);
+    const u64 off = R[0x18 + ctx()]; const s32 ox = (s32)(off & 0xffff), oy = (s32)(off >> 32 & 0xfff0);
+    for (const u8 *p = d + TILE, *const e = d + n; p + TILE_MORE <= e; p += TILE_MORE) {
+        u32 a[4]; memcpy(a, p + 64, 16);
+        if (like && !vbn && !mvn && g_backend->tile(p, (s32)a[0] - ox, (s32)a[1] - oy, (s32)a[2] - ox, (s32)a[3] - oy)) { last = p; g_gfx.uploads++; continue; }
+        if (last) { memcpy(tile_now + 96, last, 64); last = NULL; }
+        memcpy(f + 96, p, 64); memcpy(f + 224, a, 8); memcpy(f + 256, a + 2, 8);
+        gif_feed(2, f, TILE / 16); like = tile_like(f);
+    }
+    if (last) memcpy(tile_now + 96, last, 64);
+}
 static u32 step(u32 p, const u8 *d, u32 qwc) {
     if (!path[p].nloop) {
         u64 t, regs;

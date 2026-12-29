@@ -17,7 +17,7 @@ u64 g_ee_idle;                                                          /* il gi
 static ImageTrace *trace_of(u32 n) { return g_trace_images && n < g_trace_max ? &g_trace_images[n] : NULL; }
 
 /* ---- anello di messaggi a lunghezza variabile ---- */
-enum { M_VIF1 = 1, M_GIF2, M_GIF3, M_KICK, M_VBLANK, M_WRAP, M_DRAIN, M_HW, M_CHAIN, M_IMAGE, M_NEW, M_BIND, M_PIECE, M_LOT, M_MODEL, M_READY };
+enum { M_VIF1 = 1, M_GIF2, M_GIF3, M_KICK, M_VBLANK, M_WRAP, M_DRAIN, M_HW, M_CHAIN, M_IMAGE, M_NEW, M_BIND, M_PIECE, M_LOT, M_MODEL, M_READY, M_TILES };
 typedef struct {
     u8 *mem; u32 size;
     u32 wr;                                          /* del produttore: scritto ma non ancora pubblicato */
@@ -252,6 +252,7 @@ static void gs_thread(void *u) {
             case M_KICK: PART(0, 2, gif_packet(d, n / 16)); break;
             case M_HW: PART(0, 21, gif_hw(d)); break;
             case M_READY: PART(0, 22, gif_ready(d, n)); break;
+            case M_TILES: PART(0, 23, gif_tiles(d, n)); break;
             case M_IMAGE: { struct Blob *b; memcpy(&b, d, sizeof b); PART(0, 1, gif_image(n > sizeof b ? 3 : 2, b)); break; }
             case M_NEW: image_begin(); break;
             case M_BIND: { ImageSource *s; u32 a[2]; memcpy(a, d, 8); memcpy(&s, d + 8, sizeof s); image_bind(s, a[0], a[1]); break; }
@@ -363,6 +364,12 @@ static void link_kick(const v128 *mem, u32 a, u32 mask) {
     ring_lazy(&to_gs);
 }
 static u8 *link_open(u32 q) { return ring_put(&to_gs, M_KICK, q * 16); }
+static void link_tiles(const u8 *first, const u8 *more, u32 n) {
+    if (by_vu.left) { for (u32 k = 0; k <= n; k++) { u8 t[TILE]; memcpy(t, first, TILE); if (k) { const u8 *m = more + (k - 1) * TILE_MORE; memcpy(t + 96, m, 64); memcpy(t + 224, m + 64, 8); memcpy(t + 256, m + 72, 8); } link_gif(2, t, TILE / 16); } return; }
+    u8 *const o = ring_put(&to_gs, M_TILES, TILE + n * TILE_MORE);
+    memcpy(o, first, TILE); memcpy(o + TILE, more, n * TILE_MORE);
+    ring_publish(&to_gs);
+}
 static u8 *link_ready(u32 n) { return ring_put(&to_gs, M_READY, n); }
 static void link_done(void) { ring_lazy(&to_gs); }
 static u8 *hw_begin(const HwMesh *m, u32 size) { u8 *o = ring_put(&to_gs, M_HW, sizeof *m + size); memcpy(o, m, sizeof *m); return o + sizeof *m; }
@@ -594,7 +601,7 @@ void pipe_start(void) {
         if (!packets[k].cell || !packets[k].tag || !packets[k].index || !packets[k].cmd || !packets[k].vert || !packets[k].texel || !packets[k].hv || !packets[k].uni || !packets[k].bone) rt_fatal(NULL, "memoria finita per i pacchetti");
     }
     g_backend = &rec_backend;
-    g_gif_link = (GifLink){ link_gif, link_kick, link_open, link_done, link_ready };
+    g_gif_link = (GifLink){ link_gif, link_kick, link_open, link_done, link_ready }; g_tiles_sink = link_tiles;
     g_hw_sink = (HwSink){ hw_begin, hw_end };
     gs_reset();
     vif1_reset();

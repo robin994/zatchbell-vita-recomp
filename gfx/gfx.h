@@ -157,7 +157,11 @@ void gif_ready(const u8 *d, u32 n);
 extern int g_vu_ready;                                           /* 0: la VU scrive i pacchetti GIF di prima */
 /* open, done: facoltativi, più pacchetti già in fila, scritti dove li legge il GS */
 /* Una tessera 2D da 8x8 a 8 bit: intestazione del trasferimento (96 byte), pixel (64) e sprite (112), in un messaggio solo. */
-enum { TILE = 272 };
+enum { TILE = 272, TILE_MORE = 80 };                             /* TILE_MORE: ogni tessera dopo la prima di una fila: 64 texel e i due angoli */
+extern void (*g_tiles_sink)(const u8 *first, const u8 *more, u32 n);
+void gif_tiles(const u8 *d, u32 n);
+int vif1_tiles_ok(void);
+int vif1_tile(const u8 *head, const u8 *texel, const u8 *place);
 int gif_tile(const u8 *d, u32 qwc);
 extern const u8 *g_tile; extern u32 g_tile_bp;              /* i pixel della tessera che si sta disegnando: non ancora nella memoria grafica */
 void gs_tile_out(void);                                      /* ce li mette: chi legge la memoria grafica per altre strade la chiama prima */

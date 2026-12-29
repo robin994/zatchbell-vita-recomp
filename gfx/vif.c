@@ -334,7 +334,42 @@ static void feed_zatch(const u8 *d, u32 n) {
 void vif1_forget(void) { same_.ok = 0; }
 /* Una tessera 2D arriva in tre pezzi: si mandano insieme (gif_tile). Se la terna si interrompe, i pezzi partono com'erano. */
 static u8 tile_[TILE] __attribute__((aligned(16))); static u32 tile_n;
-static void tile_out(void) { const u32 n = tile_n; tile_n = 0; if (n) { same_.ok = 0; g_gif_link.feed(2, tile_, n / 16); } }
+/* E quasi sempre sono in fila, uguali salvo i texel e il posto: al GS va lo stato una volta sola, poi 80 byte a tessera. */
+enum { TILES = 64 };
+void (*g_tiles_sink)(const u8 *first, const u8 *more, u32 n); int g_no_tiles;
+static struct { u8 first[TILE], more[TILES][TILE_MORE]; const u8 *head; u32 n, on; } tiles_ __attribute__((aligned(16)));
+static void tiles_out(void) {
+    const u32 n = tiles_.n; tiles_.on = tiles_.n = 0;
+    if (n && g_tiles_sink) { g_tiles_sink(tiles_.first, tiles_.more[0], n); return; }
+    g_gif_link.feed(2, tiles_.first, TILE / 16);
+    for (u32 k = 0; k < n; k++) { memcpy(tiles_.first + 96, tiles_.more[k], 64); memcpy(tiles_.first + 224, tiles_.more[k] + 64, 8); memcpy(tiles_.first + 256, tiles_.more[k] + 72, 8); g_gif_link.feed(2, tiles_.first, TILE / 16); }
+}
+static void tile_out(void) { if (tiles_.on) tiles_out(); const u32 n = tile_n; tile_n = 0; if (n) { same_.ok = 0; g_gif_link.feed(2, tile_, n / 16); } }
+static int same16(const u8 *a, const u8 *b, u32 n) {
+    uint8x16_t d = vdupq_n_u8(0); for (u32 k = 0; k < n; k++) d = vorrq_u8(d, veorq_u8(vld1q_u8(a + k * 16), vld1q_u8(b + k * 16)));
+    return !vget_lane_u64(vreinterpret_u64_u8(vorr_u8(vget_low_u8(d), vget_high_u8(d))), 0);
+}
+/* Una tessera intera: i 96 byte di stato, i 64 texel, i 112 del rettangolo. 0 se non ha la forma attesa. */
+int vif1_tile(const u8 *head, const u8 *texel, const u8 *place) {
+    u32 a[4], b[4]; memcpy(a, place + 64, 16); memcpy(b, place + 96, 16);
+    const u8 *const f = tiles_.first;
+    if (tiles_.on && tiles_.n < TILES && !((a[0] | a[1] | b[0] | b[1]) >> 16) && !memcmp(a + 2, f + 232, 8) && !memcmp(b + 2, f + 264, 8)
+        && same16(place, f + 160, 4) && same16(place + 80, f + 240, 1) && (head == tiles_.head || same16(head, f, 6))) {
+        u8 *const o = tiles_.more[tiles_.n++]; const u32 at[4] = { a[0], a[1], b[0], b[1] };
+        for (int k = 0; k < 64; k += 16) vst1q_u8(o + k, vld1q_u8(texel + k));
+        memcpy(o + 64, at, 16);
+        return 1;
+    }
+    u32 t[4]; memcpy(t, head, 16); if (t[0] != 4 || t[1] != 0x10000000 || t[2] != 14) return 0;
+    memcpy(t, head + 80, 16); if (t[0] != 0x8004 || t[1] != 0x08000000) return 0;
+    memcpy(t, place, 16); if (t[0] != 0x8001 || t[1] != 0x60ab4000) return 0;
+    if (tiles_.on) tiles_out();
+    memcpy(tiles_.first, head, 96); memcpy(tiles_.first + 96, texel, 64); memcpy(tiles_.first + 160, place, 112);
+    tiles_.head = head; tiles_.on = 1; same_.ok = 0;
+    return 1;
+}
+/* Il VIF è in uno stato in cui una tessera può passare di qui, senza la strada generale? */
+int vif1_tiles_ok(void) { return !g_no_tiles && g_no_lots && !g_vif_slow && !g_vu_slow && !g_unpack_slow && !g_lot_on && !(carry_n | direct_left | open_left | (u32)whole_ | tile_n) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same; }
 static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
     if (w0 && w0 != 0x11000000) return 0;
     const u32 c = w1 >> 24, imm = w1 & 0xffff, num = w1 >> 16 & 255;
@@ -345,6 +380,7 @@ static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
         if (t[0] != 0x8001 || t[1] != 0x10000000 || t[2] != 14 || (t[6] != 0x42 && t[6] != 0x3d)) return 0;
         const u32 k = t[6] == 0x42;
         if (same_.ok & 1u << k && same_.v[k][0] == t[4] && same_.v[k][1] == t[5]) return 1;
+        if (tiles_.on) tiles_out();
         g_gif_link.feed(2, d, 2); same_.ok |= 1u << k; same_.v[k][0] = t[4]; same_.v[k][1] = t[5];
         return 1;
     }
@@ -352,6 +388,7 @@ static int again(u32 w0, u32 w1, const u8 *d, u32 n) {
     if (w1 == 0x50000004 && n == 64 && tile_n == 96) { memcpy(tile_ + 96, d, 64); tile_n = 160; return 1; }
     if (w1 == 0x50000007 && n == 112 && tile_n == 160) {
         memcpy(t, d, 16);
+        if (t[0] == 0x8001 && t[1] == 0x60ab4000 && !g_no_tiles && vif1_tile(tile_, tile_ + 96, d)) { tiles_.head = NULL; tile_n = 0; return 1; }
         if (t[0] == 0x8001 && t[1] == 0x60ab4000) { memcpy(tile_ + 160, d, 112); tile_n = 0; same_.ok = 0; g_gif_link.feed(2, tile_, TILE / 16); return 1; }
     }
     if (!w1 && n == 96) {
@@ -370,7 +407,7 @@ int vif1_pair(const u8 *code, const u8 *d, u32 n) {
     u32 w[2]; memcpy(w, code, 8);
     const u32 num = w[1] >> 16 & 255;
     if (!g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
-    if (UNLIKELY(tile_n) && w[1] >> 24 != 0x50) tile_out();
+    if (UNLIKELY(tile_n | tiles_.on) && w[1] >> 24 != 0x50) tile_out();
     if ((w[1] & 0xff00ffff) != 0x6c008000) return !(carry_n | direct_left | open_left | whole_) && !lent.p && vif.cl == vif.wl && !vif.mode && g_same && ({ int r_; PART(1, 42, r_ = again(w[0], w[1], d, n)); r_; });
     if (w[0] || n != num * 16 + 16 || carry_n | direct_left | open_left || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c)) return 0;
     if (!g_no_lots || g_vif_slow || !image1 || !vu_ready(&vu1, image1) || g_vu_probe || !({ int r_; PART(1, 41, r_ = zlot_fast(&vu1, vif.tops, d, num)); r_; })) return 0;
@@ -384,7 +421,7 @@ u32 vif1_run(const u8 *t) {
     u32 w[2], size; memcpy(w, t + 8, 8);
     if (w[0] || (w[1] & 0xff00ffff) != 0x6c008000 || !g_no_lots || g_vif_slow || g_vu_slow || g_unpack_slow || g_lot_on) return 0;
     if (carry_n | direct_left | open_left | (u32)whole_ || lent.p || vif.cl != vif.wl || vif.mode || (vu1.pc != 0x1b9 && vu1.pc != 0x9c) || !image1 || g_vu_probe || !vu_ready(&vu1, image1)) return 0;
-    if (UNLIKELY(tile_n)) tile_out();
+    if (UNLIKELY(tile_n | tiles_.on)) tile_out();
     const u32 other = vif.base + (vif.dbf ? 0 : vif.ofst), n = ({ u32 r_; PART(1, 47, r_ = zlot_run(&vu1, vif.tops > other ? vif.tops : other, t, &size)); r_; });
     if (!n) return 0;
     lot_runs += n; g_gfx.mscal += n; g_vu_static += n; g_gfx.kicks += n;
@@ -394,7 +431,7 @@ u32 vif1_run(const u8 *t) {
     return size;
 }
 static void feed(const u8 *d, u32 n) {
-    if (UNLIKELY(tile_n)) tile_out();
+    if (UNLIKELY(tile_n | tiles_.on)) tile_out();
     if (g_no_lots && !g_lot_on && !g_vif_slow && !g_vu_slow && !g_unpack_slow) { feed_zatch(d, n); return; }
     while (n) {
         if (direct_left && !carry_n) {

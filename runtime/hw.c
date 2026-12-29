@@ -151,6 +151,20 @@ static const u8 *moved(u32 a, u32 size, const Moving *mv, u32 nmv, const u8 *liv
     if (c < MATERIALS_SIZE && c + size > atomic_load_explicit(&g_cards_seen, memory_order_relaxed)) atomic_store_explicit(&g_cards_seen, c + size, memory_order_relaxed);
     return live;
 }
+/* Testi e quadranti: file di tessere 2D, tre etichette (stato, texel, rettangolo) in 160 byte sempre uguali. Quante se ne sono fatte. */
+static u32 tile_row(u32 tadr, const u8 *t, const Moving *mv, u32 nmv) {
+    u32 n = 0, w[12];
+    if (t != g_ram + tadr || !vif1_tiles_ok()) return 0;
+    for (; tadr + 160 <= RAM_SIZE; tadr += 160, t += 160, n++) {
+        memcpy(w, t, 48);
+        if (w[0] != 0x30000006 || w[4] != 0x30000004 || w[8] != 0x10000007 || w[3] != 0x50000006 || w[7] != 0x50000004 || w[11] != 0x50000007
+            || (w[2] && w[2] != 0x11000000) || (w[6] && w[6] != 0x11000000) || (w[10] && w[10] != 0x11000000) || w[1] >= RAM_SIZE - 96 || w[5] >= RAM_SIZE - 64) break;
+        for (int k = 0; k < 160; k += 32) __builtin_prefetch(t + 320 + k);
+        u32 next; memcpy(&next, t + 160 + 20, 4); if (next < RAM_SIZE) { __builtin_prefetch(g_ram + next); __builtin_prefetch(g_ram + next + 32); }
+        if (!vif1_tile(moved(w[1], 96, mv, nmv, g_ram + w[1]), moved(w[5], 64, mv, nmv, g_ram + w[5]), t + 48)) break;
+    }
+    return n;
+}
 void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const u8 *d, u32 n), int (*pair)(const u8 *code, const u8 *d, u32 n), void *u) {
     u32 asr[2] = { 0, 0 };
     const int tadr_tags = tadr & 1, tadr_tie = tadr >> 1 & 1;                /* nei bit bassi: TTE e TIE del canale */
@@ -169,6 +183,7 @@ void vif1_chain(u32 tadr, const Moving *mv, u32 nmv, void (*feed)(void *u, const
         if (away) d = moved(addr, qwc * 16, mv, nmv, d);
         else if (qwc && tadr - MOVING_LO < MOVING_HI - MOVING_LO) t = moved(tadr, 16 + qwc * 16, mv, nmv, dma_ptr(tadr, 16)), d = t + 16;      /* tag e dati dalla stessa parte */
         if (id == 1 && pair && tags && qwc) { const u32 skip = vif1_run(t); if (skip) { tadr += skip; continue; } }
+        if (id == 3 && qwc == 6 && pair && tags) { const u32 k = tile_row(tadr, t, mv, nmv); if (k) { tadr += k * 160; continue; } }
         /* il prossimo nodo, mentre si lavora su questo */
         extern int g_ahead;                                     /* gfx/unpack.c */
         if (!g_ahead) { }
