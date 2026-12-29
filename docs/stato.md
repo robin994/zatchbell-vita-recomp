@@ -33,6 +33,28 @@
 - Sul Mac VIF+VU: 0,30 -> 0,19 ms a vblank con messaggi da 8 KB. Su Vita3K, due corse per parte alternate: VU 15-17 -> 10 ms a immagine, da 36-37 a 50 immagini/s.
 - Per confronto sulla console: `vifnuovo=0` in prova.txt (rimette anche i modelli fermi).
 
+## Vertici pronti (gfx/vu_zatch.c, `gif_ready` in gfx/gs.c)
+- Le strisce sfumate con ST escono dalla VU già come `PkVertex`; il GS toglie solo il centro e copia. Le altre forme passano ancora dal pacchetto GIF.
+- `PRONTI=1 build/mac/vubench DUMP PRIMO ULTIMO`: x, y, z, nebbia e colore identici, w, u e v a meno di 3e-7. Foto GL: poche decine di valori diversi per immagine.
+- Per confronto sulla console: `pronti=0`.
+
+## Lista grafica letta sul posto (runtime/hw.c, runtime/pipe.c)
+- La VU legge la lista dalla memoria del gioco: la copia costava 33-49 ms di EE a immagine. `sceGsSyncPath` del gioco aspetta che sia finita prima della successiva.
+- Schede dei materiali (0x4cbf00), elementi 2D (0x3b4180-0x3b99d0) e tre pezzi piccoli stanno in posti fissi e il gioco li riscrive durante la lettura:
+  `g_moving` li copia alla partenza, decine di KB. Senza, `lista=2` segnalava liste cambiate; ora due corse da 7000 vblank, fino a scontro avviato, senza segnalazioni.
+- Restano, solo nella prova severa sul Mac (`ROTTI=1 zatch --catena`): il primo uso di una scheda e i cambi di schermata, 3 liste su 2298.
+- Per confronto: `lista=0`.
+
+## Misure sulla console (combattimento avviato, vblank 5700-7000, due corse per parte alternate)
+| | immagini/s | VU ms | GS ms | EE ms | vblank/s |
+|---|---|---|---|---|---|
+| prima (`pronti=0`, `lista=0`) | 14,0-14,5 | 39-41 | 60-62 | 61-63 | 42-49 |
+| vertici pronti (`lista=0`) | 14,1-14,4 | 48-49 | 36 | 61 | 43-54 |
+| anche lista sul posto | 14,2-17,1 | 43-52 | 26-33 | 50-62 | 60 |
+- Le immagini al secondo quasi non cambiano: il 17,1 viene da una corsa con scene più leggere. Il ritmo lo fa la VU, e il gioco ne aspetta la fine.
+- Il gioco va a velocità giusta: 16 s di cronometro in 16,7 s reali, contro circa 21 prima (la copia faceva perdere vblank, e la logica fa un passo a vblank contato).
+- Confrontare solo a combattimento avviato: a pari vblank le due strade sono in punti diversi della presentazione.
+
 ## Testi e voci inglesi, filmati
 - `tools/english.py` prende dalla ISO americana testi, voci e scene (4913 file); 2358 sono identici nel disco giapponese e si leggono da lì.
   Il resto fa 276 MB contro 1984. Metà della ISO americana è `DAMY.DA`, riempimento.
@@ -42,7 +64,7 @@
   MPEG valide, niente nomi di IPU o MPEG nell'eseguibile. Le scene della storia sono immagini, testi e voce (`.vo`): H.264 e SceAvPlayer non servono.
 
 ## Da fare
-- Velocità sulla console: mai provata. Su Vita3K il combattimento tocca il tetto della prova (50 immagini/s, passo 20 ms): lì non si vede più quanto margine c'è.
+- VU sulla console: circa 50 ms a immagine in combattimento, ne servono meno di 16,7. È il limite attuale.
 - HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
 - Mai provati: salvataggio e caricamento, altre modalità (arcade, minigiochi, galleria), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).

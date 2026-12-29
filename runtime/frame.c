@@ -9,7 +9,7 @@ u32 g_frame_keep, g_frame_at, g_moving_n = 5, g_units_max;
 UnitTrace *g_units;
 FILE *g_frame_trace;
 /* Schede dei materiali, materiale di riserva e le piccole liste fisse: quanto le liste di un'immagine leggono nei dati del gioco (il resto è doppio). */
-Moving g_moving[MOVING] = { { MATERIALS, 0, NULL }, { 0x3d06a0, 96, NULL }, { 0x3b4180, 0x1880, NULL }, { 0x2774e0, 0x40, NULL }, { 0x27b960, 0x80, NULL } };
+Moving g_moving[MOVING] = { { MATERIALS, 0, NULL }, { 0x3d06a0, 96, NULL }, { 0x3b4180, 0x5850, NULL }, { 0x2774e0, 0x40, NULL }, { 0x27b960, 0x80, NULL } };
 int frame_drawing(void) { return 1; }
 void frame_call(Ctx *c, u32 addr) { guest_call(c, addr); }
 void frame_report(void) {}

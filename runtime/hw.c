@@ -132,7 +132,7 @@ u64 g_dma_count[10], g_dma_qwords[10];
 /* ---- la lista di un'immagine letta dal core dei vertici ----
  * Letta e copiata dal gioco era il 38% del suo tempo sulla console. Il canale resta occupato (STR) e l'interrupt parte quando la VU l'ha letta tutta,
  * come con il DMA vero: è il gioco a sapere quali memorie può riusare dopo. */
-int g_dma_defer;                           /* prove (lista=1): spento, perché il gioco resta fermo finché la lista non è stata letta tutta: sulla console 10-14 FPS contro 16-21 */
+int g_dma_defer = 1;                       /* prove: lista=0 la fa copiare dal gioco; lista=2 controlla che non cambi mentre la VU la legge */
 static int chain_busy;
 void hw_chain_poll(void) {
     if (!chain_busy || !gfx_chain_done()) return;
