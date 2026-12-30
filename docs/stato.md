@@ -131,7 +131,7 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
 - Il gioco apre le porte 0 e 1 di libpad; `g_pad2_*` (sif.c) riempie la seconda. Su PS TV (`sceKernelGetModel`) il giocatore 1 è il controller alla porta 1, il giocatore 2 il primo
   collegato fra le porte 2-4; L2/R2/L3/R3 veri con `sceCtrlPeekBufferPositive2`. Sulla Vita portatile non cambia niente.
 - Provato sul Mac (`PAD2=1`, tasti del secondo pad col 2 davanti: `N:2O`): scelta del personaggio, lotta a schermo diviso, attacchi, incantesimi e pausa dal secondo pad.
-  Su Vita3K con `pstv-mode` si avvia fino al menu. Su una PS TV vera, con due controller, mai provato; tempi a schermo diviso mai misurati.
+  Su Vita3K con `pstv-mode` si avvia (fino alla domanda della memory card). Su una PS TV vera, con due controller, mai provato; tempi a schermo diviso mai misurati.
 - Linee di velocità del colpo finale (0x117290, immagine 528x462): `zatch_veil` le segna con `VEIL_FAR` e restano larghe quanto lo schermo.
 - Riga nera sotto i riquadri: in gl.c il ritaglio ora prende i pixel col centro dentro, come i triangoli.
 

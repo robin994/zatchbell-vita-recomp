@@ -130,8 +130,8 @@ def main():
         with zipfile.ZipFile(vpk) as z:
             z.extractall(tmp / "vpk")
         shutil.copytree(pack, tmp / "pack")
-        for f in tmp.rglob("*"):
-            if f.is_file() and (m := PRIVATE.search(f.read_bytes())):
+        for f in tmp.rglob("*"):                                             # il nome è ammesso solo nell'indirizzo pubblico dei rilasci
+            if f.is_file() and (m := PRIVATE.search(f.read_bytes().replace(hub.encode(), b""))):
                 sys.exit(f"dato privato in {f.name}: {m[0][:80]}")
         zipfile.ZipFile(relink).extractall(tmp / "prova")                    # lo zip così come lo riceve chi lo scarica
         subprocess.run([sys.executable, tmp / "prova" / relink.stem / "relink.py", vpk, "--verify-stock", "--output", tmp / "stock.vpk"], check=True, stderr=subprocess.DEVNULL)
