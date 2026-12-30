@@ -1,8 +1,8 @@
 # Zatch Bell! Mamodo Fury for PS Vita
 
-[Open beta @VERSION@](@REL@) · [All ports](../README.md#game-ports)
+[Version @VERSION@](@REL@) · [Source code](https://github.com/robin994/zatchbell-vita-recomp) · [All ports](../README.md#game-ports)
 
-This is a public test. The VPK contains no files from the game discs: you need your own PlayStation 2 discs as `.iso` files.
+The VPK contains no files from the game discs: you need your own PlayStation 2 discs as `.iso` files.
 
 This port is not made by or supported by the developers or publishers of the game.
 
@@ -54,7 +54,7 @@ This was tested on a computer with two simulated controllers, **not yet on a rea
 
 - Fights show about 56 images per second on average. It drops when two cut-in pictures are on screen together and in big explosions. The game speed does not change. Split screen was never measured.
 - The story was checked level by level with automated play, not in one full playthrough. **Levels 15 and 26 were never won in normal play.** Keep more than one save.
-- The widescreen fight gauges and two-player support are new in this build and were checked on a computer, not on a console.
+- The widescreen fight gauges and two-player support were checked on a computer, not on a console.
 - Arcade, minigames and gallery are untested.
 - Menus and story scenes stay in 4:3.
 - In the memory card question the highlight on "Yes" is a bit short.

@@ -1,4 +1,4 @@
-# Stato (29 dicembre 2026)
+# Stato (30 dicembre 2026, v1.0.0)
 
 ## Fatto e visto funzionare
 - Titolo, menu, scena della storia, primo combattimento e pausa: sul Mac e su Vita3K (col VPK, ATTRIBUTE2=12).

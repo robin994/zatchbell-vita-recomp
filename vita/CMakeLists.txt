@@ -53,8 +53,11 @@ else()
 endif()
 string(APPEND VITA_MKSFOEX_FLAGS " -d ATTRIBUTE2=12")
 set(L ${TOP}/vita/sce_sys)
-vita_create_vpk(zatch.vpk GASHV0001 eboot.bin VERSION "00.01" NAME "Zatch Bell! Mamodo Fury"
-  FILE ${L}/icon0.png sce_sys/icon0.png
-       ${L}/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png
-       ${L}/livearea/contents/frame1.png sce_sys/livearea/contents/frame1.png
-       ${L}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
+# Icona e sfondi sono grafica del gioco e non stanno nella repo: chi non li ha ottiene un VPK che funziona, con l'icona di serie
+set(ART "")
+foreach(f icon0.png livearea/contents/bg0.png livearea/contents/frame1.png livearea/contents/template.xml)
+  if(EXISTS ${L}/icon0.png AND EXISTS ${L}/${f})
+    list(APPEND ART FILE ${L}/${f} sce_sys/${f})
+  endif()
+endforeach()
+vita_create_vpk(zatch.vpk GASHV0001 eboot.bin VERSION "01.00" NAME "Zatch Bell! Mamodo Fury" ${ART})
