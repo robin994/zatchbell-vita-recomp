@@ -165,6 +165,12 @@ static void line(const GsState *s, const GsVertex *a, const GsVertex *b) {
 static void soft_draw(const GsState *s, const GsVertex *v, u32 n) {
     gs_clut_settle();
     g_vram_ver++;
+    static GsVertex back[1024];
+    const s32 far = HUD_FAR * 16, x = n ? v[0].x : 0;
+    if (n <= 1024 && (x < -far * 2 / 3 || x > far * 2 / 3)) {            /* l'HUD spostato (HUD_FAR): qui, in 4:3, torna dov'era */
+        for (u32 k = 0; k < n; k++) { back[k] = v[k]; back[k].x += x < 0 ? far : -far; }
+        v = back;
+    }
     switch (s->kind) {
     case 0: for (u32 k = 0; k < n; k++) { float c[4] = { v[k].rgba[0], v[k].rgba[1], v[k].rgba[2], v[k].rgba[3] }; pixel(s, (v[k].x + 8) >> 4, (v[k].y + 8) >> 4, v[k].z, c, 0, 0, v[k].fog); } break;
     case 1: for (u32 k = 0; k + 1 < n; k += 2) line(s, &v[k], &v[k + 1]); break;

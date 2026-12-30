@@ -134,3 +134,24 @@ void zatch_sprite(Ctx *c) {                                              /* imma
     if (dx) c->r[6].d[0] = (u64)(s64)((s32)c->r[6].w[0] + dx);
     o_00221310(c);
 }
+
+/* Barra, ritratto e libro di un combattente. Finiscono nella coda delle immagini (32 byte l'una, da 0x3be680): si spostano di HUD_FAR, dove il
+ * gioco non disegna mai, e il renderer (gfx/rec.c) li riconosce e li mette contro il bordo del 16:9: il primo a sinistra, il secondo a destra. */
+extern int g_wide;
+static u32 spells;                                                       /* da dove comincia nella coda la barra degli incantesimi: è l'ultima cosa disegnata, e sta al centro */
+void o_00202d08(Ctx *c);
+void zatch_spells(Ctx *c) { spells = R32A(0x3c6680); o_00202d08(c); }
+void o_002031c8(Ctx *c);
+void zatch_gauge(Ctx *c) {
+    const s32 far = (s32)R32A(c->r[4].w[0] + 328) >> 1 ? HUD_FAR : -HUD_FAR;
+    u32 k = R32A(0x3c6680);
+    spells = ~0u;
+    o_002031c8(c);
+    const u32 all = R32A(0x3c6680);
+    if (g_wide) for (const u32 e = spells < all ? spells : all, goal = R32A(0x396404); k < e; k++) {
+        u8 *q = g_ram + 0x3be680 + 32 * k; s16 x; u32 im;
+        memcpy(&im, q + 28, 4);
+        if (im == goal) continue;                                        /* «Clear Conditions» passa di qui, ma sta al centro */
+        memcpy(&x, q, 2); x = (s16)(x + far); memcpy(q, &x, 2);
+    }
+}

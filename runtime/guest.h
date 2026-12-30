@@ -97,6 +97,7 @@ void mem_note(u32 a, u32 size);
 /* La base della RAM: il codice generato la tiene in una variabile locale opaca (RAM_BASE), così il compilatore
  * la lascia in un registro invece di ricostruirla con due istruzioni a ogni accesso. */
 #ifndef RAMB
+#define HUD_FAR 1536                                      /* spostamento che segna l'HUD: runtime/text.c lo mette, gfx/rec.c lo toglie */
 #define RAMB g_ram
 #endif
 #define RAM_BASE u8 *ram = g_ram; __asm__("" : "+r"(ram));

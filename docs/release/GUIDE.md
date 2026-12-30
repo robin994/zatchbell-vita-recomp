@@ -44,7 +44,6 @@ Saves are in `ux0:data/zatch/save/`.
 - About 56 images per second on average in fights. It drops when two cut-in pictures are on screen together and in big explosions. Game speed stays correct.
 - The story was checked level by level with automated play, not in one full playthrough. **Levels 15 and 26 were never won in normal play.**
 - Arcade, minigames, versus and gallery are mostly untested.
-- The fight HUD stays in the 4:3 area.
 - In the memory card question the highlight on "Yes" is a bit short.
 - PlayStation TV is untested.
 

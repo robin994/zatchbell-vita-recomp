@@ -47,6 +47,8 @@
         "0x001dac00": "zm_pose",
         "0x0021e650": "zatch_unlock_a",
         "0x0021e778": "zatch_unlock_b",
+        "0x00202d08": "zatch_spells",
+        "0x002031c8": "zatch_gauge",
         "0x00220e48": "zatch_message",
         "0x00221310": "zatch_sprite"
     },

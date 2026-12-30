@@ -6,6 +6,8 @@
 - 60 immagini al secondo: la logica va già a passi da 1/60 e recupera i vblank passati; `zatch_vsync` (0x1d94a8) sveglia il ciclo a ogni vblank
   invece che ogni 2. Il timer di gioco scorre quasi uguale a 30 e a 60 (confronto a occhio, non misura).
 - 16:9 vero: `zatch_lens` (0x2285a0) allarga la lente; rec.c restringe il 2D verso il centro. Schermate solo 2D: 4:3 al centro.
+- HUD di combattimento ai bordi del 16:9: `zatch_gauge` (0x2031c8, runtime/text.c) sposta di `HUD_FAR` barra, ritratto e libro nella coda delle immagini, rec.c li
+  riconosce e li ancora a sinistra o a destra senza deformarli. Restano al centro tempo, messaggi, «Clear Conditions», barra degli incantesimi (0x202d08) e pausa.
 
 ## Grafica: cose proprie di Zatch
 - Bersagli 512x448 a 16 bit (menu, 3D) e 640x448 a 32 (storia). Q, S e T sono negativi: conta il rapporto.
@@ -127,7 +129,6 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
 
 ## Da fare
 - 60 immagini al secondo stabili: mancano i momenti con due riquadri insieme (VU 19 ms, EE 21) e le esplosioni più grandi (GPU, 20-30 schermi di pixel).
-- HUD di combattimento ai bordi del 16:9 (ora nell'area 4:3).
 - Mai provate: altre modalità (arcade, minigiochi, galleria), voce «????» del menu Story (chiusa anche dopo aver finito Hard: condizione non trovata), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).
 - vu_native.c, vu0_native.c, lots.c, models.c sono ancora quelli di CNK e qui non scattano; tools/release.py è da adattare.
