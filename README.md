@@ -2,7 +2,7 @@
 
 A static recompilation of the PlayStation 2 game *Konjiki no Gashbell!! Gekitou! Saikyou no Mamono-tachi* / *Zatch Bell! Mamodo Fury* for PS Vita and PlayStation TV. The game's EE and VU code is translated to C ahead of time and runs natively, with a new runtime and a vitaGL renderer at 960 × 544 in real widescreen.
 
-**To play, you don't need this repository**: get the VPK and the [setup guide](https://github.com/robin994/PSVita-Releases/blob/main/docs/zatch-bell-mamodo-fury.md) from [PSVita-Releases](https://github.com/robin994/PSVita-Releases#game-ports).
+**To play, you don't need this repository**: get the VPK from [Releases](https://github.com/robin994/zatchbell-vita-recomp/releases/latest) and follow the [setup guide](https://github.com/robin994/PSVita-Releases/blob/main/docs/zatch-bell-mamodo-fury.md).
 
 There are no game files here: no executable, disc data, artwork or generated C. You need your own discs. The Japanese one (**SLPS-25440**) is the base. The US one (**SLUS-21363**) is optional and provides English text and voices. This project is not made by or supported by the owners of the game.
 

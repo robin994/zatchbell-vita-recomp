@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rilascio in build/release/VERSIONE: la cartella coi file per PSVita-Releases (VPK, strumenti, relink kit, SETUP.md, somme), le note (NOTES.md) e uno zip con tutto.
+"""Rilascio in build/release/VERSIONE: la cartella coi file della release (VPK, strumenti, relink kit, SETUP.md, somme), le note (NOTES.md) e uno zip con tutto.
 
     python3 tools/release.py v0.1.0-beta.1
 
@@ -109,6 +109,7 @@ def main():
     slug = "zatch-bell-mamodo-fury"
     base = f"{slug}-{version}"
     hub = "https://github.com/robin994/PSVita-Releases"
+    repo = "https://github.com/robin994/zatchbell-vita-recomp"           # le release stanno qui; la guida e la tabella nell'hub
     tools = f"{slug}-setup-tools-{version}"
     pack = out / base
     pack.mkdir(parents=True)
@@ -117,7 +118,7 @@ def main():
     shutil.copyfile(BUILD / "zatch.vpk", vpk)
     commit = subprocess.run(["git", "-C", VGL, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     fill = {"VERSION": version, "VPK": vpk.name, "KIT": relink.name, "SHA": sha(vpk), "VGL": commit, "VGL7": commit[:7],
-            "SLUG": slug, "TOOLS": f"{tools}.zip", "HUB": hub, "REL": f"{hub}/releases/tag/ports/{slug}/{version}", "DL": f"{hub}/releases/download/ports/{slug}/{version}"}
+            "SLUG": slug, "TOOLS": f"{tools}.zip", "HUB": hub, "REL": f"{repo}/releases/tag/{version}", "DL": f"{repo}/releases/download/{version}"}
     (pack / "SETUP.md").write_text(filled("GUIDE.md", fill), encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
