@@ -166,9 +166,9 @@ static void soft_draw(const GsState *s, const GsVertex *v, u32 n) {
     gs_clut_settle();
     g_vram_ver++;
     static GsVertex back[1024];
-    const s32 far = HUD_FAR * 16, x = n ? v[0].x : 0;
-    if (n <= 1024 && (x < -far * 2 / 3 || x > far * 2 / 3)) {            /* l'HUD spostato (HUD_FAR): qui, in 4:3, torna dov'era */
-        for (u32 k = 0; k < n; k++) { back[k] = v[k]; back[k].x += x < 0 ? far : -far; }
+    const int side = n ? hud_side((float)v[0].x / 16, 512) : 0;
+    if (n <= 1024 && side) {                                             /* i posti segnati (HUD_FAR): qui, in 4:3, tutto torna dov'era */
+        for (u32 k = 0; k < n; k++) { back[k] = v[k]; back[k].x -= (side == 2 ? VEIL_FAR : HUD_FAR) * 16; }
         v = back;
     }
     switch (s->kind) {

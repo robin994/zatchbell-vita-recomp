@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Pacchetto per i tester in build/release/VERSIONE: VPK, guida, english.py, relink kit, e uno zip con tutto.
+"""Rilascio in build/release/VERSIONE: la cartella coi file per PSVita-Releases (VPK, strumenti, relink kit, SETUP.md, somme), le note (NOTES.md) e uno zip con tutto.
 
-    python3 tools/release.py v0.1.0-test.1
+    python3 tools/release.py v0.1.0-beta.1
 
 Prende il VPK e gli oggetti che stanno in build-vita, senza ricompilare; che combacino lo dice relink.py --verify-stock,
 lanciato qui alla fine sul kit già compresso. I testi e le licenze sono in docs/release."""
@@ -97,7 +97,7 @@ def filled(name, fill):
     text = (TEXTS / name).read_text(encoding="utf-8")
     for key, value in fill.items():
         text = text.replace(f"@{key}@", value)
-    left = re.search(r"@[A-Z]+\d*@", text)
+    left = re.search(r"@(?!SUMS@)[A-Z]+\d*@", text)
     assert not left, (name, left)
     return text
 
@@ -106,20 +106,25 @@ def main():
     version = sys.argv[1]
     out = TOP / "build/release" / version
     shutil.rmtree(out, ignore_errors=True)
-    base = f"zatch-bell-mamodo-fury-{version}"
+    slug = "zatch-bell-mamodo-fury"
+    base = f"{slug}-{version}"
+    hub = "https://github.com/robin994/PSVita-Releases"
+    tools = f"{slug}-setup-tools-{version}"
     pack = out / base
     pack.mkdir(parents=True)
     vpk, relink = pack / f"{base}.vpk", pack / f"{base}-relink.zip"
     subprocess.run([sys.executable, "-I", TOP / "tools/check_vpk.py", BUILD / "zatch.vpk"], check=True)
     shutil.copyfile(BUILD / "zatch.vpk", vpk)
     commit = subprocess.run(["git", "-C", VGL, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    fill = {"VERSION": version, "VPK": vpk.name, "KIT": relink.name, "SHA": sha(vpk), "VGL": commit, "VGL7": commit[:7]}
-    (pack / "GUIDE.md").write_text(filled("GUIDE.md", fill), encoding="utf-8")
-    shutil.copy(TOP / "tools/english.py", pack / "english.py")
-    for name in ("COPYING", "COPYING.LESSER"):
-        shutil.copy(TOP / name, pack / name)
+    fill = {"VERSION": version, "VPK": vpk.name, "KIT": relink.name, "SHA": sha(vpk), "VGL": commit, "VGL7": commit[:7],
+            "SLUG": slug, "TOOLS": f"{tools}.zip", "HUB": hub, "REL": f"{hub}/releases/tag/ports/{slug}/{version}", "DL": f"{hub}/releases/download/ports/{slug}/{version}"}
+    (pack / "SETUP.md").write_text(filled("GUIDE.md", fill), encoding="utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
+        (tmp / tools).mkdir()
+        for f in ("tools/english.py", "COPYING", "COPYING.LESSER"):
+            shutil.copy(TOP / f, tmp / tools)
+        zipped(tmp / tools, pack / f"{tools}.zip")
         kit(tmp / relink.stem, vpk, fill)
         zipped(tmp / relink.stem, relink)
         with zipfile.ZipFile(vpk) as z:
@@ -131,6 +136,7 @@ def main():
         zipfile.ZipFile(relink).extractall(tmp / "prova")                    # lo zip così come lo riceve chi lo scarica
         subprocess.run([sys.executable, tmp / "prova" / relink.stem / "relink.py", vpk, "--verify-stock", "--output", tmp / "stock.vpk"], check=True, stderr=subprocess.DEVNULL)
     (pack / "SHA256SUMS.txt").write_text("".join(f"{sha(f)}  {f.name}\n" for f in sorted(pack.iterdir())))
+    (out / "NOTES.md").write_text(filled("NOTES.md", fill).replace("@SUMS@", (pack / "SHA256SUMS.txt").read_text().strip()), encoding="utf-8")
     zipped(pack, out / f"{base}.zip")
     for f in sorted(p for p in out.rglob("*") if p.is_file()):
         print(f"{f.stat().st_size:>9}  {f.relative_to(out)}")

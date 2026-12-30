@@ -445,7 +445,9 @@ static void draw(const PkCmd *c) {
         glDepthFunc(f[zt]); glDepthMask((GLboolean)zw);
         cur.zt = zt; cur.zw = zw;
     }
-    int x0 = c->d.sc[0] * r->dw / r->w, y0 = c->d.sc[1] * r->dh / r->h, x1 = (c->d.sc[2] * r->dw + r->w - 1) / r->w, y1 = (c->d.sc[3] * r->dh + r->h - 1) / r->h;
+    #define EDGE(v, to, of) (int)((2 * (u32)(v) * (u32)(to) + (u32)(of) - 1) / (2 * (u32)(of)))      /* i pixel col centro dentro, come i triangoli: per eccesso avanzava una riga nera sotto i riquadri */
+    const int x0 = EDGE(c->d.sc[0], r->dw, r->w), y0 = EDGE(c->d.sc[1], r->dh, r->h), x1 = EDGE(c->d.sc[2], r->dw, r->w), y1 = EDGE(c->d.sc[3], r->dh, r->h);
+#undef EDGE
     if (cur.sc[0] != x0 || cur.sc[1] != y0 || cur.sc[2] != x1 || cur.sc[3] != y1) { glScissor(x0, y0, x1 - x0, y1 - y0); cur.sc[0] = x0; cur.sc[1] = y0; cur.sc[2] = x1; cur.sc[3] = y1; }
     if (g_gl_test & 32) glScissor(0, 0, r->dw, r->dh);
     if (UNLIKELY(g_gl_test & 1 << 16)) glViewport(0, 0, 32, 32);

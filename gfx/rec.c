@@ -640,9 +640,8 @@ static u32 hw_soften(PkVertex *o, u16 *index, int kind, int cull, int paint) {
     }
     return ni;
 }
-/* L'HUD di combattimento arriva spostato di HUD_FAR (runtime/text.c): da che parte sta, e quanto aggiungere a x * a. */
-static inline int hud_side(float x) { return x < -HUD_FAR * 2 / 3 ? -1 : x > HUD_FAR * 2 / 3 ? 1 : 0; }
-static inline float hud_shift(int side, float W, float a) { return side < 0 ? HUD_FAR * a : side ? W - (W + HUD_FAR) * a : W / 2 * (1 - a); }
+/* Quanto aggiungere a x * a (a = 1 per i veli): l'HUD contro il suo bordo, il resto al centro. */
+static inline float hud_shift(int side, float W, float a) { return side == 2 ? -VEIL_FAR : side < 0 ? -HUD_FAR * a : side ? W - (W + HUD_FAR) * a : W / 2 * (1 - a); }
 static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi);
 static void hw_by_cpu(const GsState *s, int paint, u32 lo, u32 hi) {
     static PkVertex sv_[RUN_INDEX]; static u16 si[RUN_INDEX];
@@ -654,7 +653,7 @@ static void hw_by_cpu(const GsState *s, int paint, u32 lo, u32 hi) {
     hw.m = NULL;
 }
 /* I vertici arrivano sciolti dal percorso lento (v) o pronti con gli indici da quello nativo (mv). */
-static struct { int ok, rt, over, side; u32 pack, cmd, verts; u64 key; float a, b; PkVertex v; } tiled;      /* l'ultima tessera 8x8 */
+static struct { int ok, rt, over, side; u32 pack, cmd, verts; u64 key; float a, b, w; PkVertex v; } tiled;      /* l'ultima tessera 8x8 */
 static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv, const u16 *index, u32 ni, u32 lo, u32 hi) {
     static u32 w_clamp, w_blend, w_psm, w_date, w_fba;
     u32 fbp = s->frame & 511, bw = s->frame >> 16 & 63, fpsm = s->frame >> 24 & 63, mask = (u32)(s->frame >> 32), t = (u32)s->test;
@@ -835,10 +834,10 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
                 const u32 e = g + 6 < d.d.count ? g + 6 : d.d.count;
                 float lo_ = 1e9f, hi_ = -1e9f;
                 for (u32 k = g; k < e; k++) { if (o[k].x < lo_) lo_ = o[k].x; if (o[k].x > hi_) hi_ = o[k].x; }
-                const int side = hud_side(lo_);
+                const int side = hud_side(lo_, W); const float a_ = side == 2 ? 1 : a;
                 if (side) wide = 1;                                      /* l'HUD arriva ai bordi: il riquadro resta intero */
                 else if (lo_ <= 1 && hi_ >= W - 1) { wide = 1; continue; }
-                for (u32 k = g; k < e; k++) o[k].x = o[k].x * a + hud_shift(side, W, a);
+                for (u32 k = g; k < e; k++) o[k].x = o[k].x * a_ + hud_shift(side, W, a_);
             }
             if (!wide) { const float b = hud_shift(0, W, a); d.d.sc[0] = (u16)((float)d.d.sc[0] * a + b); d.d.sc[2] = (u16)((float)d.d.sc[2] * a + b + .99f); }      /* ciò che il gioco teneva fuori dallo schermo resta fuori */
         }
@@ -873,7 +872,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
     prev_ok = !two && !hw.m;
     if (placed && half && g_tile && prev_ok && !date && spot.page == 0 && n == 2 && d.d.count == 6 && gain == 128 && v[0].u == 8 && v[0].v == 8 && v[1].u == 136 && v[1].v == 136) {      /* la prossima può essere uguale: rec_tile */
         const float W = (float)(bw * 64); const int narrow = g_wide && sx0 == 0 && (int)sx1 + 1 >= (int)(bw * 64);
-        tiled.side = hud_side((float)v[0].x / 16); tiled.a = narrow ? 1 / WIDE : 1; tiled.b = narrow || tiled.side ? hud_shift(tiled.side, W, tiled.a) : 0;
+        tiled.side = hud_side((float)v[0].x / 16, W); tiled.w = W; tiled.a = narrow && tiled.side != 2 ? 1 / WIDE : 1; tiled.b = narrow || tiled.side ? hud_shift(tiled.side, W, tiled.a) : 0;
         tiled.ok = !narrow || tiled.side || (v[0].x > 16 && v[1].x < (s32)(bw * 64 - 1) * 16); tiled.pack = pack_no; tiled.cmd = pk->ncmd - 1; tiled.verts = pk->nvert; tiled.rt = rt; tiled.over = cells[atlas_cell].alpha > 128;
         tiled.key = atlas_ph ^ (u64)(8 | 8 << 8 | T8 << 16) * 0x9e3779b97f4a7c15ull; tiled.v = pk->vert[pk->nvert - 1];
     }
@@ -895,7 +894,7 @@ static void batch(const GsState *s, const GsVertex *v, u32 n, const PkVertex *mv
 }
 /* Tessera uguale all'ultima salvo texel e posto: si cerca la cella e si aggiungono sei vertici allo stesso disegno. */
 static int rec_tile(const u8 *texel, s32 x0, s32 y0, s32 x1, s32 y1) {
-    if (!pk || !tiled.ok || tiled.pack != pack_no || tiled.cmd + 1 != pk->ncmd || !prev_ok || tiled.verts != pk->nvert || hud_side((float)x0 / 16) != tiled.side || pk->nvert + 6 > PK_VERTS || pk->nindex + 6 > PK_INDEX) return 0;
+    if (!pk || !tiled.ok || tiled.pack != pack_no || tiled.cmd + 1 != pk->ncmd || !prev_ok || tiled.verts != pk->nvert || hud_side((float)x0 / 16, tiled.w) != tiled.side || pk->nvert + 6 > PK_VERTS || pk->nindex + 6 > PK_INDEX) return 0;
     u64 key = tiled.key;
     for (u32 k = 0; k < 64; k += 8) { u64 q; memcpy(&q, texel + k, 8); key = (key ^ q) * 0x100000001b3ull; key ^= key >> 29; }
     u32 k = cell_heads[(u32)(key ^ key >> 32) & (CELL_HASH - 1)];

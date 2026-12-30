@@ -97,7 +97,11 @@ void mem_note(u32 a, u32 size);
 /* La base della RAM: il codice generato la tiene in una variabile locale opaca (RAM_BASE), così il compilatore
  * la lascia in un registro invece di ricostruirla con due istruzioni a ogni accesso. */
 #ifndef RAMB
-#define HUD_FAR 1536                                      /* spostamento che segna l'HUD: runtime/text.c lo mette, gfx/rec.c lo toglie */
+/* Posti segnati nel 2D: runtime/text.c sposta in orizzontale le immagini, dove il gioco non disegna mai (in verticale le scarterebbe), gfx/rec.c le riconosce e le rimette.
+ * L'HUD va a destra, i veli a tutto schermo a sinistra; le coordinate del GS arrivano da -1792 a 2304. */
+enum { HUD_FAR = 1536, VEIL_FAR = -1760 };
+/* 0 niente, -1 HUD di sinistra, 1 di destra, 2 velo; x in pixel, W largo lo schermo */
+static inline int hud_side(float x, float W) { return x < -1200 ? 2 : x < HUD_FAR - 64 ? 0 : x < HUD_FAR + W / 2 ? -1 : 1; }
 #define RAMB g_ram
 #endif
 #define RAM_BASE u8 *ram = g_ram; __asm__("" : "+r"(ram));

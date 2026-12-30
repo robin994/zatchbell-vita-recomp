@@ -244,22 +244,49 @@ static void vblank_thread(void *u) {
         host_log_flush();
     }
 }
-extern u32 g_pad_buttons;
-extern u8 g_pad_sticks[4];
-static void read_pad(void) {
+extern u32 g_pad_buttons, g_pad2_buttons;
+extern u8 g_pad_sticks[4], g_pad2_sticks[4];
+extern int g_pad2_on;
+static u32 pad_bits(const SceCtrlData *c, int full, u8 *sticks) {        /* full: controller esterno, con L1/R1, L2/R2 e L3/R3 separati */
     static const struct { u32 vita, ps2; } map[] = {
         { SCE_CTRL_SELECT, 1 }, { SCE_CTRL_START, 8 }, { SCE_CTRL_UP, 0x10 }, { SCE_CTRL_RIGHT, 0x20 }, { SCE_CTRL_DOWN, 0x40 }, { SCE_CTRL_LEFT, 0x80 },
-        { SCE_CTRL_LTRIGGER, 0x400 }, { SCE_CTRL_RTRIGGER, 0x800 }, { SCE_CTRL_TRIANGLE, 0x1000 }, { SCE_CTRL_CIRCLE, 0x2000 }, { SCE_CTRL_CROSS, 0x4000 }, { SCE_CTRL_SQUARE, 0x8000 } };
+        { SCE_CTRL_TRIANGLE, 0x1000 }, { SCE_CTRL_CIRCLE, 0x2000 }, { SCE_CTRL_CROSS, 0x4000 }, { SCE_CTRL_SQUARE, 0x8000 } },
+      triggers[2][6] = { { { SCE_CTRL_LTRIGGER, 0x400 }, { SCE_CTRL_RTRIGGER, 0x800 } },
+        { { SCE_CTRL_L1, 0x400 }, { SCE_CTRL_R1, 0x800 }, { SCE_CTRL_L2, 0x100 }, { SCE_CTRL_R2, 0x200 }, { SCE_CTRL_L3, 2 }, { SCE_CTRL_R3, 4 } } };
+    u32 on = 0;
+    for (u32 k = 0; k < sizeof map / sizeof *map; k++) if (c->buttons & map[k].vita) on |= map[k].ps2;
+    for (u32 k = 0; k < 6; k++) if (c->buttons & triggers[full][k].vita) on |= triggers[full][k].ps2;
+    sticks[0] = c->rx; sticks[1] = c->ry; sticks[2] = c->lx; sticks[3] = c->ly;
+    return on;
+}
+/* PlayStation TV: i controller stanno alle porte 1-4, nell'ordine in cui si accendono. Il primo è il giocatore 1, il primo delle porte dopo il giocatore 2; se la porta 1
+ * è vuota il giocatore 1 resta alla porta 0, quella di sistema. La connessione si guarda ogni mezzo secondo: accendere o spegnere un pad a partita aperta è un pad che va e viene. */
+static int tv, port1, port2;
+static void find_pads(void) {
+    static u32 at; SceCtrlPortInfo i;
+    if (!tv || at++ % 30) return;
+    memset(&i, 0, sizeof i);
+    if (sceCtrlGetControllerPortInfo(&i) < 0) return;
+    int two = 0;
+    for (int k = 2; k < 5 && !two; k++) if (i.port[k] != SCE_CTRL_TYPE_UNPAIRED) two = k;
+    const int one = i.port[1] != SCE_CTRL_TYPE_UNPAIRED;
+    if (one != port1 || two != port2) rt_log("controller: porte %u %u %u %u %u, giocatore 1 alla %d, giocatore 2 %s %d", i.port[0], i.port[1], i.port[2], i.port[3], i.port[4], one, two ? "alla" : "assente", two);
+    port1 = one; port2 = two;
+}
+static void read_pad(void) {
     SceCtrlData c;
     SceTouchData t;
-    u32 on = 0;
-    if (sceCtrlPeekBufferPositive(0, &c, 1) > 0) {
-        for (u32 k = 0; k < sizeof map / sizeof *map; k++) if (c.buttons & map[k].vita) on |= map[k].ps2;
-        g_pad_sticks[0] = c.rx; g_pad_sticks[1] = c.ry; g_pad_sticks[2] = c.lx; g_pad_sticks[3] = c.ly;
-    }
-    /* touch posteriore: metà sinistra L2, metà destra R2 */
-    if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0) for (u32 k = 0; k < t.reportNum && k < SCE_TOUCH_MAX_REPORT; k++) on |= t.report[k].x < 960 ? 0x100 : 0x200;
-    g_pad_buttons = 0xffff & ~(on | (scripted ? keys_now() : 0));
+    u32 on = 0, on2 = 0;
+    find_pads();
+    if ((port1 ? sceCtrlPeekBufferPositive2(port1, &c, 1) : sceCtrlPeekBufferPositive(0, &c, 1)) > 0) on = pad_bits(&c, port1 != 0, g_pad_sticks);
+    const int two = port2 && sceCtrlPeekBufferPositive2(port2, &c, 1) > 0;
+    if (two) on2 = pad_bits(&c, 1, g_pad2_sticks);
+    /* touch posteriore: metà sinistra L2, metà destra R2 (la TV non ce l'ha) */
+    if (!tv && sceTouchPeek(SCE_TOUCH_PORT_BACK, &t, 1) > 0) for (u32 k = 0; k < t.reportNum && k < SCE_TOUCH_MAX_REPORT; k++) on |= t.report[k].x < 960 ? 0x100 : 0x200;
+    if (scripted) { const u32 s = keys_now(); on |= s & 0xffff; on2 |= s >> 16; }
+    g_pad_buttons = 0xffff & ~on;
+    g_pad2_buttons = 0xffff & ~on2;
+    g_pad2_on = two;
 }
 
 /* ---- frontend verso la catena grafica ---- */
@@ -684,6 +711,7 @@ int main(void) {
         rt_log("%s %u MB liberi su %u, blocchi da %u (%08x)", devs[k], (u32)(d.left >> 20), (u32)(d.all >> 20), d.cluster, (unsigned)e);
     }
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+    tv = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV;
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     system_language();
     try_fourth_core();

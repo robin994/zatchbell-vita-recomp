@@ -1,6 +1,6 @@
 /* keys.c: tasti a copione per le prove. "300:X,360:START" preme per 6 vblank al vblank indicato;
  * "N+M:TASTO" ripete ogni M vblank (non è una durata), "N-M:TASTO" tiene premuto da N a M. "N:CASO7" da N in poi gioca a caso (levette, salti, attacchi) col seme 7.
- * "N:L1&R1" sono più tasti insieme, e soltanto quelli. */
+ * "N:2O" è il secondo pad (keys_now: bit 16-31). "N:L1&R1" sono più tasti insieme, e soltanto quelli. */
 #include "runtime.h"
 #include "keys.h"
 static struct { u64 at, every, hold; u32 mask; } keys[64];
@@ -10,7 +10,7 @@ extern u8 g_pad_sticks[4];
 static u32 key_mask(char *n) {
     static const char *const k[16] = { "SELECT", "L3", "R3", "START", "UP", "RIGHT", "DOWN", "LEFT", "L2", "R2", "L1", "R1", "TRI", "O", "X", "SQ" };
     u32 m = 0;
-    for (char *e; n; n = e) { if ((e = strchr(n, '&'))) *e++ = 0; for (int b = 0; b < 16; b++) if (!strcmp(n, k[b])) m |= 1u << b; }
+    for (char *e; n; n = e) { if ((e = strchr(n, '&'))) *e++ = 0; for (int b = 0; b < 16; b++) if (!strcmp(n + (*n == '2'), k[b])) m |= 1u << (*n == '2' ? b + 16 : b); }
     return m;
 }
 void keys_parse(char *s) {

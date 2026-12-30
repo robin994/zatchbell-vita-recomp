@@ -169,6 +169,9 @@ static u32 pad_frame;
 void settings_pad(u32 *buttons, u8 *sticks);
 u32 g_pad_buttons = 0xffff;                         /* bit a zero = premuto */
 u8 g_pad_sticks[4] = { 0x80, 0x80, 0x80, 0x80 };    /* destro x,y, sinistro x,y */
+int g_pad2_on;                                      /* il secondo giocatore: porta 2 */
+u32 g_pad2_buttons = 0xffff;
+u8 g_pad2_sticks[4] = { 0x80, 0x80, 0x80, 0x80 };
 static void pad_call(const u8 *in, u8 *out, u32 out_size) {
     u32 cmd = g32(in, 0), port = (g32(in, 4) & 1) * 4 + (g32(in, 8) & 3);
     if (g_trace & 1) rt_log("PAD: comando %x porta %u.%u, %x %x %x", cmd, port >> 2, port & 3, g32(in, 12), g32(in, 16), g32(in, 20));
@@ -186,22 +189,23 @@ void iop_vblank(void) {
     pad_frame++;
     settings_pad(&g_pad_buttons, g_pad_sticks);
     for (int k = 0; k < 8; k++) {
+        const int here = k == 0 || (k == 4 && g_pad2_on);
         if (!pads[k].open) continue;
         u8 *p = mem_ptr(pads[k].area + (pad_frame & 1) * 0x80, 0x80);
         if (!p) continue;
         memset(p, 0, 32);
-        if (k == 0) {
+        if (here) {
             p[1] = 0x73;                              /* analogico, 3 mezze parole */
-            u32 buttons = g_pad_buttons;
+            const u32 buttons = k ? g_pad2_buttons : g_pad_buttons;
             p[2] = (u8)buttons;
             p[3] = (u8)(buttons >> 8);
-            memcpy(p + 4, g_pad_sticks, 4);
+            memcpy(p + 4, k ? g_pad2_sticks : g_pad_sticks, 4);
         } else p[0] = 0xff;
         p32(p, 0x80, 0x58, pad_frame);
         p32(p, 0x80, 0x60, 32);
-        p[0x70] = k == 0 ? 6 : 0;                     /* stabile / assente */
+        p[0x70] = here ? 6 : 0;                     /* stabile / assente */
         p[0x71] = 0;                                  /* nessuna richiesta in corso */
-        if (k == 0) {                                 /* DualShock 2: digitale (4) e analogico (7), due motori */
+        if (here) {                                   /* DualShock 2: digitale (4) e analogico (7), due motori */
             static const u16 modes[4] = { 4, 7 };
             static const u8 motors[8] = { 1, 2, 0, 10, 1, 1, 1, 20 };
             memcpy(p + 0x30, motors, 8);

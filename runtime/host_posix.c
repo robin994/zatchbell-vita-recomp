@@ -157,7 +157,7 @@ void __attribute__((weak)) gfx_memory_wait(void) {}
 void model_test_report(void) { if (tex_test) rt_log("texture del canale 2: %u, per riferimento %u di cui cambiate %u (1K %u, 2K %u, 4K %u, 8K %u, 16K %u, 64K %u), nuove %u", tx_sent, tx_ref, tx_miss, tx_size[0], tx_size[1], tx_size[2], tx_size[3], tx_size[4], tx_size[7], tx_new); }
 void __attribute__((weak)) gfx_chain_wait(void) {}
 static u64 max_vblank = ~0ull;
-extern u32 g_pad_buttons;
+extern u32 g_pad_buttons, g_pad2_buttons; extern int g_pad2_on;
 static const char *peek_way[8];                       /* IND>SPOST>...:BYTE: a ogni '>' segue il puntatore */
 static u32 peek[16], npeek;                       /* --peek IND:BYTE, scritto alla fine */
 static void show_peek(void) {
@@ -193,7 +193,9 @@ static void test_hooks(void) {
     for (u32 k = 0; k < nat; k++) if (g_vblanks == at[k]) { char f[400]; snprintf(f, sizeof f, "%s/ram.%05u", dir, at[k]); FILE *o = fopen(f, "wb"); if (o) { fwrite(g_ram, 1, RAM_SIZE, o); fclose(o); } }
 }
 void __attribute__((weak)) gfx_vblank(void) {
-    g_pad_buttons = 0xffff & ~keys_now();
+    const u32 on = keys_now();
+    g_pad_buttons = 0xffff & ~on; g_pad2_buttons = 0xffff & ~(on >> 16);
+    static int two = -1; if (two < 0) two = getenv("PAD2") != NULL; g_pad2_on = two;
     test_hooks();
     g_tick_us = host_usec();
     if (!g_frame_smooth || g_vblanks < 200) dump_screen();

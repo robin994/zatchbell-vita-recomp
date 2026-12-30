@@ -6,7 +6,7 @@
 - 60 immagini al secondo: la logica va già a passi da 1/60 e recupera i vblank passati; `zatch_vsync` (0x1d94a8) sveglia il ciclo a ogni vblank
   invece che ogni 2. Il timer di gioco scorre quasi uguale a 30 e a 60 (confronto a occhio, non misura).
 - 16:9 vero: `zatch_lens` (0x2285a0) allarga la lente; rec.c restringe il 2D verso il centro. Schermate solo 2D: 4:3 al centro.
-- HUD di combattimento ai bordi del 16:9: `zatch_gauge` (0x2031c8, runtime/text.c) sposta di `HUD_FAR` barra, ritratto e libro nella coda delle immagini, rec.c li
+- HUD di combattimento ai bordi del 16:9: `zatch_gauge` (0x2031c8, runtime/text.c) sposta di `HUD_FAR` (guest.h) barra, ritratto e libro nella coda delle immagini, rec.c li
   riconosce e li ancora a sinistra o a destra senza deformarli. Restano al centro tempo, messaggi, «Clear Conditions», barra degli incantesimi (0x202d08) e pausa.
 
 ## Grafica: cose proprie di Zatch
@@ -127,8 +127,16 @@ Dopo lotti alla GPU, logica nativa e tessere veloci (29 dicembre, medie di una c
 - Non sono difetti: la lastra gialla e grigia con cerchio rosso e fulmine è lo scudo Rashield (nodo `Plane01_NF_SS`), uguale nel disegnatore software.
 - Piccolo difetto noto: nella domanda della memory card la barretta di «Yes» copre solo «Ye».
 
+## Versus a due e PlayStation TV
+- Il gioco apre le porte 0 e 1 di libpad; `g_pad2_*` (sif.c) riempie la seconda. Su PS TV (`sceKernelGetModel`) il giocatore 1 è il controller alla porta 1, il giocatore 2 il primo
+  collegato fra le porte 2-4; L2/R2/L3/R3 veri con `sceCtrlPeekBufferPositive2`. Sulla Vita portatile non cambia niente.
+- Provato sul Mac (`PAD2=1`, tasti del secondo pad col 2 davanti: `N:2O`): scelta del personaggio, lotta a schermo diviso, attacchi, incantesimi e pausa dal secondo pad.
+  Su Vita3K con `pstv-mode` si avvia fino al menu. Su una PS TV vera, con due controller, mai provato; tempi a schermo diviso mai misurati.
+- Linee di velocità del colpo finale (0x117290, immagine 528x462): `zatch_veil` le segna con `VEIL_FAR` e restano larghe quanto lo schermo.
+- Riga nera sotto i riquadri: in gl.c il ritaglio ora prende i pixel col centro dentro, come i triangoli.
+
 ## Da fare
 - 60 immagini al secondo stabili: mancano i momenti con due riquadri insieme (VU 19 ms, EE 21) e le esplosioni più grandi (GPU, 20-30 schermi di pixel).
 - Mai provate: altre modalità (arcade, minigiochi, galleria), voce «????» del menu Story (chiusa anche dopo aver finito Hard: condizione non trovata), audio su Vita3K, gruppi SE inglesi oltre la SPU.
 - Lettura GS -> host 512x244 a ogni fotogramma non gestita (nessun effetto visto).
-- vu_native.c, vu0_native.c, lots.c, models.c sono ancora quelli di CNK e qui non scattano; tools/release.py è da adattare.
+- vu_native.c, vu0_native.c, lots.c, models.c sono ancora quelli di CNK e qui non scattano; 

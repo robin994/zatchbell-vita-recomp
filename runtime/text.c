@@ -135,15 +135,14 @@ void zatch_sprite(Ctx *c) {                                              /* imma
     o_00221310(c);
 }
 
-/* Barra, ritratto e libro di un combattente. Finiscono nella coda delle immagini (32 byte l'una, da 0x3be680): si spostano di HUD_FAR, dove il
- * gioco non disegna mai, e il renderer (gfx/rec.c) li riconosce e li mette contro il bordo del 16:9: il primo a sinistra, il secondo a destra. */
+/* Barra, ritratto e libro di un combattente. Finiscono nella coda delle immagini (32 byte l'una, da 0x3be680): si spostano di HUD_FAR (guest.h)
+ * e il renderer (gfx/rec.c) li mette contro il bordo del 16:9: il primo a sinistra, il secondo a destra. */
 extern int g_wide;
 static u32 spells;                                                       /* da dove comincia nella coda la barra degli incantesimi: è l'ultima cosa disegnata, e sta al centro */
 void o_00202d08(Ctx *c);
 void zatch_spells(Ctx *c) { spells = R32A(0x3c6680); o_00202d08(c); }
 void o_002031c8(Ctx *c);
 void zatch_gauge(Ctx *c) {
-    const s32 far = (s32)R32A(c->r[4].w[0] + 328) >> 1 ? HUD_FAR : -HUD_FAR;
     u32 k = R32A(0x3c6680);
     spells = ~0u;
     o_002031c8(c);
@@ -152,6 +151,19 @@ void zatch_gauge(Ctx *c) {
         u8 *q = g_ram + 0x3be680 + 32 * k; s16 x; u32 im;
         memcpy(&im, q + 28, 4);
         if (im == goal) continue;                                        /* «Clear Conditions» passa di qui, ma sta al centro */
-        memcpy(&x, q, 2); x = (s16)(x + far); memcpy(q, &x, 2);
+        memcpy(&x, q, 2); x = (s16)(x + HUD_FAR); memcpy(q, &x, 2);
+    }
+}
+/* Le immagini a tutto schermo sopra il gioco (le linee di velocità del colpo finale, 528x462): spostate di VEIL_FAR, rec.c le lascia larghe quanto lo schermo. */
+void o_00117290(Ctx *c);
+void zatch_veil(Ctx *c) {
+    u32 k = R32A(0x3c6680);
+    o_00117290(c);
+    if (g_wide) for (const u32 e = R32A(0x3c6680); k < e; k++) {
+        u8 *q = g_ram + 0x3be680 + 32 * k; s16 id, x; u32 im;
+        memcpy(&im, q + 28, 4); memcpy(&id, q + 4, 2);
+        const u32 size = R32A(R32A(R32A(im) + 20 + 4 * (u32)id));        /* larghezza, altezza */
+        if ((size & 0xffff) < 512 || size >> 16 < 448) continue;
+        memcpy(&x, q, 2); x = (s16)(x + VEIL_FAR); memcpy(q, &x, 2);
     }
 }

@@ -166,6 +166,8 @@ play:
               pipe_vblank(r);
               if (!left) { pipe_drain(); shots = 0; } }
             fr++;
+            { static int at = -1; extern u32 g_gs_log; extern int g_no_tiles; if (at < 0) at = getenv("GSLOGAT") ? atoi(getenv("GSLOGAT")) : 0;      /* i lotti di due vblank, vertici compresi */
+              if (at && (fr == at || fr == at + 2)) { pipe_drain(); g_gs_log = fr == at ? 17 : 0; g_no_tiles = fr == at; } }
             if (from && fr == from && !back) { back = ftell(f); pipe_drain(); vif1_state(1); g_pipe = (struct PipeStats){ 0 }; }
         }
     }
